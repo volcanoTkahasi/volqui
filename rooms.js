@@ -27,7 +27,7 @@ function profile(data) {
   return {name,color,flavor,mode:data.mode === 'chat' ? 'chat' : 'voice'}
 }
 function announce(r,message) {
-  r.events.push({id:++r.counter,system:true,text:message})
+  r.events.push({id:++r.counter,system:true,time:Date.now(),text:message})
   if (r.events.length>60) r.events.shift()
 }
 function switchRole(r,m,player) {
@@ -181,7 +181,7 @@ export class Arena {
     } else if (d.type === 'chat') {
       const msg = text(d.text,300,'チャット')
       const answer = m.mode === 'chat' && m.id === g.first && d.version === g.version && d.match === r.match
-      r.messages.push({id:++r.counter,name:m.name,color:m.color,text:msg,answer:answer ? g.q : 0,
+      r.messages.push({id:++r.counter,time:Date.now(),name:m.name,color:m.color,text:msg,answer:answer ? g.q : 0,
         version:g.version,match:r.match,sender:m.id})
       if (r.messages.length > 60) r.messages.shift()
     } else if (d.type==='submitBoard') {

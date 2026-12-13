@@ -249,6 +249,14 @@ function shareVisibility() {
   if (socket?.connected && self()?.player && self().stats) socket.emit('visibility',document.hidden)
 }
 document.addEventListener('visibilitychange',shareVisibility)
+const nav=document.querySelector('nav')
+nav.insertBefore(document.querySelector('.roomTitle'),nav.lastElementChild)
+function cardStatus(v) {
+  if (!v.online) return '<span class="signal offline">切断中</span>'
+  const report=host() && v.player && v.id!==me && visibilityReport.find(row=>row.id===v.id)
+  if (!report) return ''
+  return '<span class="signal '+(report.hidden?'away':'back')+'">'+(report.hidden?'画面非表示':'復帰済み')+' · '+report.count+'回</span>'
+}
 function showReport() {
   const rows=visibilityReport.filter(row=>person(row.id)?.player && row.id!==me)
   const box=$('awayReport')
@@ -262,7 +270,7 @@ if (socket) {
   let firstState=true
   socket.on('connect',()=>{firstState=true})
   socket.on('visibilityReport',rows=>{
-    if (host()) { visibilityReport=rows; showReport() }
+    if (host()) { visibilityReport=rows; showReport(); renderRoster() }
   })
   socket.on('connect',()=>resume())
   socket.on('disconnect',()=>{
@@ -571,13 +579,13 @@ function renderRoster() {
       '<div class="team">'+(v.limitRank?v.limitRank+'位　':'')+'チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
     const rank=v.limitRank && r!==17 ? v.limitRank+'位　' : final&&!p.rank&&!p.out&&r!==17 ? (1+passed+ranked.filter(x=>score(x)>score(v)).length)+'位　':''
     return team+`<div class="person ${state.first===v.id?'current':''}" style="--pc:${v.color}">
-      <div class="name"><b>${rank}${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
+      <div class="name">${cardStatus(v)}<b>${rank}${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
         ${v.flavor?'<small class="flavor">'+esc(v.flavor)+'</small>':''}
-        <small>${v.id===state.host?'司会兼任 ／ ':''}${playerStatus(v)}　${playerDetail(p)}</small>
+        <small>${v.id===state.host?'司会兼任 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
       </div>
-      <small><b class="red">○ ${p.correct}</b>　<span class="wrongEdit">
+      <small><span class="wrongEdit">
         ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
-        <b class="blue">× ${p.wrong}</b>
+        <b class="blue"><span class="cross">× </span>${p.wrong}</b>
         ${editable?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="誤答を1回増やす">＋</button>':''}
       </span></small>
       <div class="row">${editable?'<button data-delta="-1" data-id="'+v.id+'" aria-label="1点引く">−</button>':''}
@@ -681,19 +689,23 @@ function renderResponse(s) {
 function renderChat(s) {
   const key=s.room+'-'+(s.chat.at(-1)?.id||0)
   if (lastChat!==key) {
-    const feed=$('feed'), scroll=!lastChat || feed.scrollHeight-feed.scrollTop-feed.clientHeight<70
+    const feed=$('feed'), scroll=!lastChat || feed.scrollTop<45
     if (!lastChat) feed.replaceChildren()
     const keep=new Set(s.chat.map(m=>m.id))
     for (const row of Array.from(feed.children)) if (!keep.has(+row.dataset.line)) row.remove()
-    const tail=Number(feed.lastElementChild?.dataset.line || 0)
+    const tail=Number(feed.firstElementChild?.dataset.line || 0)
     for (const m of s.chat) {
       if (m.id<=tail) continue
       const html=m.system?'<p class="systemLog"><b>ログ</b>'+esc(m.text)+'</p>':'<p><i class="dot" style="--pc:'+m.color+'"></i><b>'+esc(m.name)+'</b>'+
       (m.answer?'<mark>第'+m.answer+'問 解答</mark> ':'')+esc(m.text)+'</p>'
-      feed.insertAdjacentHTML('beforeend',html)
-      feed.lastElementChild.dataset.line=m.id
+      feed.insertAdjacentHTML('afterbegin',html)
+      const row=feed.firstElementChild
+      row.dataset.line=m.id
+      const time=document.createElement('time')
+      time.textContent=new Date(m.time).toLocaleTimeString('ja-JP',{hour12:false})
+      row.querySelector('b').after(time,document.createElement('br'))
     }
-    if (scroll) feed.scrollTop=feed.scrollHeight
+    if (scroll) feed.scrollTop=0
     lastChat=key
   }
 }

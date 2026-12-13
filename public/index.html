@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#087763">
   <title>ボルクイ ｜ オンライン早押しクイズ</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css">
   <script defer src="/socket.io/socket.io.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
@@ -107,7 +107,7 @@
         <div id="feed" role="log"></div>
         <form id="chatForm" class="row">
           <input required id="message" aria-label="チャット" autocomplete="off" placeholder="メッセージ">
-          <button class="green">送信</button>
+          <button class="green" aria-label="送信"><svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3 23 12 2 21 5 13 16 12 5 11Z"/></svg></button>
         </form>
       </div>
       <section class="box players">

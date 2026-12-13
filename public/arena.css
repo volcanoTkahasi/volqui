@@ -1,0 +1,105 @@
+﻿nav .roomTitle {display:none}
+body:has(#game:not([hidden])) {background:#fafafa;color:#14191e}
+body:has(#game:not([hidden])) header {background:#080a0d;color:#fff;border:0}
+body:has(#game:not([hidden])) nav {width:100%;height:auto;min-height:48px;padding:4px 16px;gap:16px}
+body:has(#game:not([hidden])) nav .roomTitle {display:flex;flex:1;min-width:0;margin:0}
+body:has(#game:not([hidden])) nav button {background:#191d22;color:white;border:1px solid #41464d;font-size:13px;padding:5px 10px;border-radius:6px}
+body:has(#game:not([hidden])) nav small {color:#c4d0db}
+body:has(#game:not([hidden])) main {width:100%;padding:0}
+.roomTitle>div:first-child {min-width:0;display:flex;align-items:center;gap:12px}
+#roomName {font-size:17px;max-width:20vw;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#roomCode {overflow-wrap:anywhere}
+#game .layout {gap:0}
+#game .box {border:0;border-radius:0;box-shadow:none}
+#game .chat {display:flex;flex-direction:column;background:#ebebed;padding:16px 10px 10px}
+.chat h2 {display:none}
+#chatForm {order:-1;gap:0;flex:none}
+#chatForm input {height:66px;border:1px solid #a4a7ae;border-right:none;border-radius:9px 0 0 9px}
+#chatForm button {align-self:stretch;background:#208cf0;border:0;border-radius:0 9px 9px 0;padding:6px 9px}
+#feed {padding:0 8px;scrollbar-width:thin;line-height:1.5}
+#feed time {font-size:12px;color:#56677b}
+#feed p {border:0;padding:6px 0}
+#feed p.systemLog {background:none;border-bottom:1px solid #dadde1;padding:6px 0;color:#465261}
+#feed .systemLog b {color:#20639a}
+#game .players {background:#fafafa;padding:12px 20px}
+#roster {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,354px),1fr));gap:15px;margin-top:10px}
+#roster .team {grid-column:1/-1}
+#roster .person {background:white;min-height:98px;gap:8px;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto;border:1px solid #ddd;border-radius:5px;padding:12px;box-shadow:0 2px 3px #0001}
+#roster .current {background:#fff7d7;border-color:#f3b642}
+#roster .name {grid-row:auto;padding-left:8px;border-width:3px}
+.name b {font-size:22px;line-height:1.25;font-weight:600}
+.name .tag {font-size:11px;padding:2px 5px}
+.name small {font-size:12px}
+.person>.row {grid-column:2;grid-row:1}
+.person>small {grid-column:3;grid-row:1}
+#roster .wrongEdit,#roster .person>.row {display:grid;grid-template-columns:1fr 1fr;gap:3px;min-width:66px}
+.person .points,.person .wrongEdit b {grid-column:1/-1;grid-row:1;font:italic 36px/1.1 Georgia,serif;text-align:center;color:#008328}
+.person .wrongEdit b {color:#df1929}
+.cross {position:absolute;clip-path:inset(50%)}
+.points:after,.wrongEdit b:after {display:block;border-top:1px solid currentColor;font:12px/1.45 Arial,sans-serif;content:"得点";margin-top:3px}
+.wrongEdit b:after {content:"誤答"}
+#roster .person button {padding:1px 5px;border-radius:5px}
+.signal {display:table;font-size:12px;font-weight:700;border-radius:5px;padding:2px 7px;margin-bottom:5px}
+.offline {background:#a52136;color:white}
+.away {background:#ffd172;color:#592c00}
+.back {background:#daefe8;color:#12624c}
+#roster .person:has(.offline) {background:#fff3f4;border-color:#cd4858}
+#roster .person:has(.away) {background:#fff6dd;border-color:#e19923}
+#game .stage {padding:10px 4%;border-top:9px solid #e9e6e6}
+.stage>.bar {justify-content:center;gap:18px}
+.stage .answer {margin:6px 0;padding:4px;background:#f4f6f8}
+.stage .answer.hot {background:#fff3c7}
+.stage .answer h2 {font-size:20px;display:inline;margin-left:8px}
+#push,#push:disabled {display:block;width:min(100%,235px);min-height:62px;margin:9px auto;box-shadow:none;border-radius:6px}
+#push:enabled {background:#ff5f48}
+#push b {font-size:23px}
+#hostPanel {max-width:760px;margin:auto}
+#startBoard {margin:5px 0;padding:5px}
+.controls button {padding:6px}
+.tools,.queue {justify-content:center;margin:6px 0}
+#visibilityNote {margin:0;padding:3px 12px;background:#eef1f4;text-align:center}
+#awayReport {margin:0;border-radius:0;padding:4px 12px}
+body:has(#game:not([hidden])) #notice {position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:10;pointer-events:none}
+@media(min-width:961px){
+ body:has(#game:not([hidden])) {display:flex;flex-direction:column;height:100dvh}
+ main:has(#game:not([hidden])),#game {display:flex;flex-direction:column;flex:1;min-height:0}
+ #game .layout {grid-template-columns:clamp(275px,21vw,410px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;flex:1;min-height:0;align-items:stretch}
+ #game .chat {grid-area:1/1/3/2;position:static;min-height:0}
+ #feed {height:auto;flex:1;min-height:0}
+ #game .players {grid-area:1/2;overflow:auto}
+ #game .stage {grid-area:2/2;max-height:48dvh;overflow:auto}
+ #game .layout:has(#board:not([hidden])) .stage {max-height:65dvh}
+}
+@media(max-width:960px){
+ body:has(#game:not([hidden])) nav {gap:6px;padding:6px 9px}
+ body:has(#game:not([hidden])) nav .roomTitle {order:3;flex-basis:100%}
+ #roomName {max-width:40vw}
+ #game .layout {display:flex;flex-direction:column;align-items:stretch}
+ #game .chat {position:static;order:2}
+ #game .players {padding:10px;order:3}
+ #game .stage {order:1}
+ #feed {height:180px}
+ #chatForm input {height:44px}
+ #roster .wrongEdit,#roster .person>.row {min-width:52px}
+ #roster .person {padding:8px;gap:5px}
+ .name b {font-size:18px}
+ .roomTitle .row {gap:4px}
+ body:has(#game:not([hidden])) nav button {font-size:12px;padding:5px 6px}
+}
+@media(min-width:961px){
+ #game .players {display:flex;flex-direction:column}
+ #roster:not(:has(.team)) {display:flex;flex-flow:column wrap;align-content:flex-start;min-height:0;overflow:auto;flex:1;padding:2px 4px 5px 1px}
+ #roster:not(:has(.team)) .person {flex:none;width:min(354px,100%);max-height:100%;overflow:auto}
+ #watchers {margin-top:5px}
+ #awayReport {max-height:8dvh;overflow:auto}
+}
+@media(min-width:961px) and (max-height:660px){
+ #roster:not(:has(.team)) {flex-flow:row wrap;align-items:flex-start}
+}
+@media(min-width:961px){
+ #game .players {container-type:inline-size}
+ #roster:not(:has(.team)) .person {width:min(354px,calc((100cqw - 24px)/2))}
+ @container (min-width:930px) {
+   #roster:not(:has(.team)) .person {width:min(354px,calc((100cqw - 40px)/3))}
+ }
+}

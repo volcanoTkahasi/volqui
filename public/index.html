@@ -70,8 +70,23 @@
         </div>
         <progress id="progress" hidden></progress>
         <div class="answer" aria-live="polite"><small id="status"></small><h2 id="answer"></h2><div id="response"></div></div>
+        <section id="board" hidden>
+          <div class="bar"><strong id="boardState"></strong><span id="submitted" class="tag"></span></div>
+          <form id="boardForm">
+            <label>ボード解答（120文字以内）<input id="boardText" autocomplete="off" required placeholder="ここに解答を入力"></label>
+            <button class="green full" id="submitBoard">提出する</button>
+            <small>公開前は再提出できます。最初の公開で全員の受付が締め切られます。</small>
+          </form>
+          <div id="cards"></div>
+          <div id="boardTools">
+            <button id="revealAll" class="full">一斉公開</button>
+            <button id="commit" class="green full">判定を確定</button>
+            <small id="boardHelp"></small>
+          </div>
+        </section>
         <button id="push"><b>PUSH !</b><span id="pushHint"></span></button>
         <div id="hostPanel" hidden>
+          <button class="full" id="startBoard" hidden>この問題をボードにする</button>
           <div id="targetWrap" hidden><label>攻撃相手<select id="target"></select></label></div>
           <div class="controls">
             <button data-cmd="yes" class="red">○ 正解</button>

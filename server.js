@@ -22,7 +22,11 @@ export function createApp() {
   const pending = new Map()
   function queueBuzz(room) {
     if (pending.has(room)) return
-    pending.set(room,setImmediate(()=>broadcast(room,'buzz')))
+    pending.set(room,setImmediate(()=>{
+      pending.delete(room)
+      const g=room.game
+      io.to(channel(room)).emit('state',{patch:'buzz',order:g.order,first:g.first},'buzz')
+    }))
   }
   function reportVisibility(room) {
     const sid=room.members.find(v=>v.id===room.host)?.sid
@@ -82,7 +86,10 @@ export function createApp() {
         const {room,sound} = arena.act(socket.id,data,now)
         if (data.type==='role') room.visibilityDirty=true
         if (data.type==='buzz') queueBuzz(room)
-        else broadcast(room,sound)
+        else if (data.type==='chat') io.to(channel(room)).emit('chatLine',room.messages.at(-1))
+        else if (['submitBoard','reveal','mark'].includes(data.type)) {
+          io.to(channel(room)).emit('boardState',room.game.boardView())
+        } else broadcast(room,sound)
         ack({ok:true})
       } catch (err) {
         ack({retry:err.code==='RESUME_BUSY',error:err.message || '操作できませんでした。'})

@@ -135,12 +135,13 @@ function setRules(root,initial = {}) {
     refresh()
     const r = nval('rule'), [,n,m,l,desc] = rules[r], c = r===initial.r ? initial : {}
     const life = [12,13].includes(r)
+    sel('single').parentElement.hidden=r===19
     sel('desc').textContent = desc
     sel('params').innerHTML = '<div class="row">'+
       (n ? number('n',life?'N 初期ライフ':r===11?'N セット点':r===9?'N 基準値':'N 勝ち抜け値',c.n??n,1,r===7?100:9999) : '')+
       (m ? number('m',life?'M 攻撃力':r===1?'M 休み問題数':r===6?'M 失格点の絶対値':'M 失格値',c.m??m) : '')+
       (l ? number('l',life?'L 自傷ダメージ':r===14?'L 抽選上限':'L 最低確率 (%)',c.l??l,r===15?0:1,r===15?100:9999) : '')+'</div>'
-    sel('extra').innerHTML = (![3,12].includes(r)?number('w',r>=17?'勝ち抜けチーム数':'勝ち抜け人数',c.w??1,1,60):'')+
+    sel('extra').innerHTML = (![3,12].includes(r)?number('w',[17,18].includes(r)?'勝ち抜けチーム数':'勝ち抜け人数',c.w??1,1,60):'')+
       ([0,1,2,4,5,6,15].includes(r)?'<label>連答ボーナス<select id="bonus">'+options(['なし','新連答','旧連答'],c.bonus||0)+'</select></label>':'')+
       (r===7?'<label>誤答ペナルティ<select id="custom">'+options(['自動計算','下の表で指定'],c.table?1:0)+'</select></label><div id="table"></div>':'')
     if (r===7) {
@@ -271,9 +272,28 @@ if (socket) {
     if (state) { $('push').disabled=true; notify('通信が切れました。再接続を試みます。') }
   })
   socket.on('connect_error',()=>{ $('connection').textContent='接続待ち…' })
+  socket.on('chatLine',line=>{
+    if (!state) return
+    const lines=state.chat
+    if (lines.filter(x=>!x.system).length>=60) lines.splice(lines.findIndex(x=>!x.system),1)
+    lines.push(line)
+    renderChat(state)
+    renderResponse(state)
+  })
+  socket.on('boardState',board=>{
+    if (!state?.board) return
+    state.board=board
+    drawBoard()
+  })
   socket.on('state',(next,sound)=>{
     if (!me) return
     const prev=state
+    const buzz=next.patch==='buzz'
+    if (buzz) {
+      if (!prev) return
+      const pressed=new Set(next.order.map(o=>o.id))
+      next={...prev,first:next.first,order:next.order,members:prev.members.map(v=>v.can && pressed.has(v.id)?{...v,can:false}:v)}
+    }
     const focus = (prev?.first !== me || prev?.version !== next.version) && next.first === me
     state=next
     if (!host() || !prev || prev.match!==next.match) visibilityReport=[]
@@ -285,7 +305,7 @@ if (socket) {
       Object.assign(pref,{flavor:self().flavor,name:self().name,mode:self().mode,color:self().color})
       save()
     }
-    baseTime=performance.now()
+    if (!buzz) baseTime=performance.now()
     timerActive=state.running
     $('home').hidden = true; $('game').hidden = false
     render()
@@ -449,7 +469,7 @@ $('chatForm').onsubmit = e => {
 
 function renderPush() {
   const p=self()
-  $('push').hidden=!p.player
+  $('push').hidden=!p.player || !!state.board || state.rules.r===19
   $('push').disabled=!p.can || !!inFlight || !!queued || !socket?.connected
   $('pushHint').textContent=queued?'送信待ち…':state.first===me?
     (p.mode==='chat'?'チャットで解答':'発声で解答'):p.can?keyLabel(pref.key)+' ／ '+pref.delay+' ms':playerStatus(p)
@@ -485,6 +505,56 @@ function playerDetail(p) {
     default: return state.rules.bonus && p.combo?'連答権':''
   }
 }
+let boardStamp=''
+function drawBoard() {
+  const s=state,b=s.board,active=s.phase==='open'
+  $('board').hidden=!b && s.rules.r!==19
+  if ($('board').hidden) { boardStamp='';return }
+  const stamp=[s.room,s.match,s.version,me].join('/')
+  if (stamp!==boardStamp) { $('boardText').value='';boardStamp=stamp }
+  const rows=new Map((b?.rows||[]).map(row=>[row.id,row]))
+  const players=s.members.filter(v=>rows.has(v.id) || (v.player && v.online && v.stats && !v.stats.rank && !v.stats.out))
+  const canSubmit=active && b && !b.locked && self().player && players.includes(self())
+  $('boardState').textContent=s.phase==='finished'?'試合終了':!b?'ボード開始待ち':!active?'判定確定':b.locked?'受付終了・採点中':'ボード受付中'
+  $('submitted').textContent='提出 '+rows.size+' / '+players.length
+  $('boardForm').hidden=!canSubmit
+  if (!canSubmit) $('boardText').value=''
+  $('submitBoard').textContent=rows.has(me)?'提出済み・書き直して再提出':'提出する'
+  $('boardTools').hidden=!host() || !active
+  $('cards').innerHTML=players.map(v=>{
+    const row=rows.get(v.id),shown=row?.text!=null
+    const answer=shown?esc(row.text):row?'提出済み':b?.locked?'未提出':'入力待ち'
+    const mark=row?.mark==='yes'?'○':row?.mark==='no'?'×':''
+    const controls=!host() || !active || !row?'':shown?
+      '<div class="row"><button type="button" class="red" data-mark="yes" aria-pressed="'+(mark==='○')+'">○</button><button type="button" class="blue" data-mark="no" aria-pressed="'+(mark==='×')+'">×</button></div>':
+      '<button type="button" data-reveal>個別公開</button>'
+    return '<div class="answerCard" data-player="'+v.id+'"><small>'+esc(v.name)+'</small><strong class="'+(shown?'':'muted')+'">'+answer+'</strong><div class="bar"><b class="'+(mark==='○'?'red':'blue')+'">'+mark+'</b>'+controls+'</div></div>'
+  }).join('')
+  if (!b || !host() || !active) return
+  const remaining=b.rows.filter(row=>!row.mark).length
+  $('revealAll').hidden=b.locked && !b.rows.some(row=>row.text==null)
+  $('revealAll').textContent=b.locked?'残りを一斉公開':rows.size?'一斉公開':'提出なしで締め切る'
+  $('commit').disabled=!b.locked || !!remaining
+  $('boardHelp').textContent=!b.locked?'最初の公開で全員の受付が終了します。':remaining?'未判定 '+remaining+'件。公開して○×を選んでください。':'未提出は得点変更なし。確定すると全員の得点に反映されます。'
+}
+$('startBoard').onclick=()=>command('startBoard')
+$('boardForm').onsubmit=e=>{
+  e.preventDefault()
+  command('submitBoard',{roundKey:state.roundKey,text:$('boardText').value},()=>notify('ボードに提出しました。'))
+}
+function reveal(id) {
+  if (!state.board.locked && !confirm('全員の受付を締め切り、'+(id?'この解答を':'提出済みの解答をすべて')+'公開しますか？')) return
+  command('reveal',{id})
+}
+$('revealAll').onclick=()=>reveal(null)
+$('cards').onclick=e=>{
+  const button=e.target.closest('button')
+  if (!button) return
+  const id=Number(button.closest('[data-player]').dataset.player)
+  if (button.hasAttribute('data-reveal')) reveal(id)
+  else command('mark',{id,mark:button.getAttribute('aria-pressed')==='true'?null:button.dataset.mark})
+}
+$('commit').onclick=()=>command('commit')
 function renderRoster() {
   const all=state.members,players=all.filter(v=>v.stats),r=state.rules.r
   const score=v=>r===17?v.total:r===11?v.stats.sets*10000+v.stats.score:v.stats.score
@@ -494,7 +564,8 @@ function renderRoster() {
     Number(!!a.stats.out)-Number(!!b.stats.out) || (state.limitReached?a.limitRank-b.limitRank:score(b)-score(a)))
   const passed = players.filter(v=>v.stats.rank).length
   $('rosterTitle').textContent=(final?'試合結果':'参加者')+'　'+players.filter(v=>v.player && v.online).length+'人接続中'
-  $('roster').innerHTML=players.map(v=>{
+  const editable=host() && !(state.board && state.phase==='open')
+  const cards=players.map(v=>{
     const p=v.stats
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
       '<div class="team">'+(v.limitRank?v.limitRank+'位　':'')+'チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
@@ -505,15 +576,24 @@ function renderRoster() {
         <small>${v.id===state.host?'司会兼任 ／ ':''}${playerStatus(v)}　${playerDetail(p)}</small>
       </div>
       <small><b class="red">○ ${p.correct}</b>　<span class="wrongEdit">
-        ${host()?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
+        ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
         <b class="blue">× ${p.wrong}</b>
-        ${host()?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="誤答を1回増やす">＋</button>':''}
+        ${editable?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="誤答を1回増やす">＋</button>':''}
       </span></small>
-      <div class="row">${host()?'<button data-delta="-1" data-id="'+v.id+'" aria-label="1点引く">−</button>':''}
+      <div class="row">${editable?'<button data-delta="-1" data-id="'+v.id+'" aria-label="1点引く">−</button>':''}
         <span class="points">${p.score}</span>
-        ${host()?'<button data-delta="1" data-id="'+v.id+'" aria-label="1点足す">＋</button>':''}
+        ${editable?'<button data-delta="1" data-id="'+v.id+'" aria-label="1点足す">＋</button>':''}
       </div></div>`
-  }).join('') || '<p class="sub">招待URLを参加者に送ってください。</p>'
+  })
+  const roster=$('roster')
+  if (r===17 || !cards.length || roster.children.length!==cards.length || !roster.firstElementChild?.classList.contains('person')) {
+    roster.innerHTML=cards.join('') || '<p class="sub">招待URLを参加者に送ってください。</p>'
+  } else {
+    cards.forEach((html,i)=>{
+      if (roster.children[i].cardHTML!==html) roster.children[i].outerHTML=html
+    })
+  }
+  if (r!==17) cards.forEach((html,i)=>{roster.children[i].cardHTML=html})
   const waiting=all.filter(v=>v.player && !v.stats && v.online)
   const watching=all.filter(v=>!v.player && v.online && v.id!==state.host)
   $('watchers').textContent='司会　'+(person(state.host)?.name || '交代待ち')+'　｜　観戦 '+watching.length+'人　'+watching.map(v=>v.name).join('、')+(waiting.length?'　｜　次の試合から参加　'+waiting.map(v=>v.name).join('、'):'')
@@ -522,9 +602,10 @@ function drawClock() {
   if (!state?.rules.timerEnabled) return
   const ms=state.left-(timerActive?performance.now()-baseTime:0)
   const s=Math.ceil(Math.max(0,ms)/1000)
-  $('clock').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
+  const label=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
+  if ($('clock').textContent!==label) $('clock').textContent=label
 }
-setInterval(drawClock,200)
+setInterval(()=>{if(timerActive && state && !document.hidden) drawClock()},250)
 function render() {
   const s=state, c=s.rules, open=s.phase==='open', first=person(s.first)
   document.title=s.title+' ｜ ボルクイ'
@@ -546,8 +627,7 @@ function render() {
   $('answer').parentElement.classList.toggle('hot',!!first)
   $('answer').textContent=first?.name || (s.phase==='finished'?'試合終了':open?
     (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'リセット待ち')
-  const last=s.chat.findLast(x=>x.version===s.version && x.answer===s.q && x.sender===s.first && x.match===s.match)
-  $('response').textContent=first && last?last.text:!open && s.history.length?s.history[0].text:''
+  renderResponse(s)
   $('queue').innerHTML=s.order.map((o,i)=>{
     const v=person(o.id)
     const status=o.miss?'MISS':o.wrong?'×':o.correct?'○':o.left?'切断':''
@@ -560,6 +640,16 @@ function render() {
     document.querySelectorAll('[data-cmd]').forEach(b=>{
       b.disabled=b.dataset.cmd==='reset'?s.phase==='finished':b.dataset.cmd==='skip'?!open:!first
     })
+    const boardMode=!!s.board || c.r===19
+    $('startBoard').hidden=c.r!==0 || s.phase==='finished' || (open && (!!s.board || !!s.order.length))
+    $('startBoard').textContent=open?'この問題をボードにする':'ボードで第'+(s.q+1)+'問を開始'
+    for (const button of document.querySelectorAll('[data-cmd]')) {
+      if (button.dataset.cmd==='reset') {
+        button.hidden=boardMode && open
+        button.classList.toggle('boardNext',boardMode)
+        button.textContent=c.r===19?(s.q?'次のボード':'ボード開始'):(s.board?'次は早押し':'リセット')
+      } else button.hidden=boardMode
+    }
     $('toggleTime').textContent=s.running?'一時停止':'タイマー開始'
     $('toggleTime').disabled=$('rewind').disabled=s.phase==='finished'
     for (const button of document.querySelectorAll('#hostPanel [data-shortcut]')) delete button.dataset.shortcut
@@ -576,14 +666,33 @@ function render() {
       if ([...$('target').options].some(o=>o.value===prev)) $('target').value=prev
     }
   }
+  $('queue').hidden=$('answer').parentElement.hidden=!!s.board || c.r===19
+  drawBoard()
   renderRoster()
   const answering=first?.id===me && first.mode==='chat'
   $('message').placeholder=answering?'解答を入力':'メッセージ'
+  renderChat(s)
+}
+function renderResponse(s) {
+  const first=person(s.first),open=s.phase==='open'
+  const last=s.chat.findLast(x=>x.version===s.version && x.answer===s.q && x.sender===s.first && x.match===s.match)
+  $('response').textContent=first && last?last.text:!open && s.history.length?s.history[0].text:''
+}
+function renderChat(s) {
   const key=s.room+'-'+(s.chat.at(-1)?.id||0)
   if (lastChat!==key) {
     const feed=$('feed'), scroll=!lastChat || feed.scrollHeight-feed.scrollTop-feed.clientHeight<70
-    feed.innerHTML=s.chat.map(m=>m.system?'<p class="systemLog"><b>ログ</b>'+esc(m.text)+'</p>':'<p><i class="dot" style="--pc:'+m.color+'"></i><b>'+esc(m.name)+'</b>'+
-      (m.answer?'<mark>第'+m.answer+'問 解答</mark> ':'')+esc(m.text)+'</p>').join('') || '<small>全員にメッセージを送れます。</small>'
+    if (!lastChat) feed.replaceChildren()
+    const keep=new Set(s.chat.map(m=>m.id))
+    for (const row of Array.from(feed.children)) if (!keep.has(+row.dataset.line)) row.remove()
+    const tail=Number(feed.lastElementChild?.dataset.line || 0)
+    for (const m of s.chat) {
+      if (m.id<=tail) continue
+      const html=m.system?'<p class="systemLog"><b>ログ</b>'+esc(m.text)+'</p>':'<p><i class="dot" style="--pc:'+m.color+'"></i><b>'+esc(m.name)+'</b>'+
+      (m.answer?'<mark>第'+m.answer+'問 解答</mark> ':'')+esc(m.text)+'</p>'
+      feed.insertAdjacentHTML('beforeend',html)
+      feed.lastElementChild.dataset.line=m.id
+    }
     if (scroll) feed.scrollTop=feed.scrollHeight
     lastChat=key
   }
@@ -620,7 +729,7 @@ $('manage').onclick=()=>{
   modal('司会交代・手動勝ち抜け',state.members.filter(v=>v.player||v.id===1).map(v=>
     '<div class="bar"><b>'+esc(v.name)+'</b>'+
     (v.online && v.id!==me?'<button data-type="transfer" data-id="'+v.id+'">司会を渡す</button>':'')+
-    (v.player && v.stats && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+'</div>').join(''))
+    (v.player && v.stats && !(state.board && state.phase==='open') && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+'</div>').join(''))
   $('content').onclick=e=>{
     const b=e.target.closest('[data-type]')
     if (b && confirm(person(+b.dataset.id).name+' に「'+b.textContent+'」を適用しますか？')) {

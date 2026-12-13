@@ -184,6 +184,11 @@ export class Arena {
       r.messages.push({id:++r.counter,name:m.name,color:m.color,text:msg,answer:answer ? g.q : 0,
         version:g.version,match:r.match,sender:m.id})
       if (r.messages.length > 60) r.messages.shift()
+    } else if (d.type==='submitBoard') {
+      check(d.match===r.match && d.version===g.version && d.roundKey===r.roundKey,'問題が変わりました。')
+      check(g.board && !g.board.locked && g.phase==='open','受付は終了しました。')
+      check(m.player && g.eligible(g.byId(m.id)),'解答できません。')
+      g.board.answers.set(m.id,{text:text(d.text,120,'ボード解答'),revealed:false,mark:null})
     } else if (d.type === 'buzz') {
       check(m.player && d.match === r.match,'この試合では押せません。')
       check(r.roundKey && d.roundKey===r.roundKey,'受付が変わりました。')
@@ -192,6 +197,7 @@ export class Arena {
     } else {
       check(m.id === r.host,'司会者だけが操作できます。')
       check(d.match === r.match,'試合が変わりました。')
+      if (g.board && g.phase==='open') check(!['win','wrong','adjust','skip'].includes(d.type),'ボードの判定を先に確定してください。')
       if (d.type === 'transfer') {
         check(target?.sid && target !== m && (target.player || target.id === 1),'オンラインのプレイヤーか作成者を選んでください。')
         switchRole(r,m,true)
@@ -226,9 +232,17 @@ export class Arena {
         announce(r,target.name+'さんが手動判定で勝ち抜けました')
       } else {
         check(g.version === d.version,'問題が変わりました。')
-        if (d.type === 'reset') {
+        if (['reveal','mark','commit'].includes(d.type)) {
+          g.boardAction(d,now)
+          if (d.type==='commit') {
+            const summary=[...g.board.answers].map(([id,row])=>r.members.find(v=>v.id===id).name+(row.mark==='yes'?'○':'×')).join('、') || '提出なし'
+            g.log('ボード　'+summary)
+            announce(r,'第'+g.q+'問　ボード　'+summary)
+          }
+        } else if (d.type === 'reset' || d.type==='startBoard') {
+          if (d.type==='startBoard') check(g.c.r===0 && (!g.order.length || g.phase==='closed'),'押下前に切り替えてください。')
           check(r.members.some(v => v.player && v.sid && g.byId(v.id)),'参加者を待ってください。')
-          g.reset(now)
+          g.reset(now,d.type==='startBoard')
           r.roundKey = ticket()
         } else {
           check(g.phase === 'open','先にリセットを押してください。')
@@ -274,7 +288,7 @@ export class Arena {
       return {id,name,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
         limitRank:ranks.get(id),stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
     })
-    return {room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
+    return {board:g.boardView(),room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
       roundKey:g.phase==='open'?r.roundKey:null,limitReached:!!g.limitReached,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
       history:g.history,left:g.remaining(now),running:!!g.deadline}
   }

@@ -117,7 +117,13 @@ for(let r=0;r<rules.length;r++)test('ルール '+rules[r][0],()=>{
   for(let i=0;i<220 && g.phase!=='finished';i++){
     const id=r===17?i%5+1:1
     const target=g.players.find(p=>p.id!==id&&!p.out)?.id
-    answer(g,id,true,target)
+    if (r===19) {
+      g.reset(100)
+      g.board.answers.set(id,{text:'東京'})
+      g.boardAction({type:'reveal'})
+      g.boardAction({type:'mark',id,mark:'yes'})
+      g.boardAction({type:'commit'},120)
+    } else answer(g,id,true,target)
   }
   if(r===3){
     assert.equal(g.byId(1).score,220)
@@ -319,4 +325,50 @@ test('運営ログは発言と別枠で60件まで。画面の非表示は公開
   assert.ok(chat.slice(1).every((e,i)=>e.system && e.id>chat[i].id))
   a.visibility('A',true)
   assert.deepEqual(a.snapshot(r).chat,chat)
+})
+
+test('ボードは未公開の本文を配信せず、最初の公開で締切。訂正後に一度だけ加点',()=>{
+  const {a,r,act,x,y}=setup()
+  act('H','newGame',{rules:{r:19,n:1,m:1}})
+  act('H','reset')
+  const submit=(sid,text)=>act(sid,'submitBoard',{text})
+  assert.throws(()=>submit('W','観戦'))
+  assert.throws(()=>act('A','buzz'))
+  submit('A','訂正前');submit('A','北海道');submit('B','沖縄')
+  const view=()=>JSON.stringify(a.snapshot(r))
+  assert.doesNotMatch(view(),/北海道|沖縄|訂正前/)
+  assert.throws(()=>act('A','reveal'))
+  act('H','reveal',{id:x.id})
+  assert.match(view(),/北海道/)
+  assert.doesNotMatch(view(),/沖縄/)
+  assert.throws(()=>submit('C','遅刻'))
+  assert.throws(()=>act('H','mark',{id:y.id,mark:'yes'}))
+  act('H','mark',{id:x.id,mark:'no'})
+  act('H','mark',{id:x.id,mark:'yes'})
+  assert.throws(()=>act('H','commit'))
+  act('H','reveal')
+  act('H','mark',{id:y.id,mark:'no'})
+  act('H','commit')
+  assert.throws(()=>act('H','commit'))
+  assert.equal(r.game.byId(x.id).score,1)
+  assert.equal(r.game.byId(x.id).wrong,0)
+  assert.equal(r.game.byId(y.id).wrong,1)
+  assert.ok(r.game.byId(y.id).out)
+  assert.equal(r.game.phase,'finished')
+})
+test('早押しとボードで得点を共有し、同じ問での勝ち抜けは同順位',()=>{
+  const {r,act,x,y}=setup()
+  act('H','newGame',{rules:{r:0,n:2}})
+  act('H','reset');act('A','buzz');act('H','yes')
+  act('H','adjust',{id:y.id,delta:1})
+  act('H','startBoard')
+  assert.equal(r.game.q,2)
+  for(const sid of ['B','A'])act(sid,'submitBoard',{text:'東京'})
+  act('H','reveal')
+  for(const id of [x.id,y.id])act('H','mark',{id,mark:'yes'})
+  act('H','commit')
+  for(const id of [x.id,y.id]){
+    assert.equal(r.game.byId(id).rank,1)
+    assert.equal(r.game.byId(id).score,2)
+  }
 })

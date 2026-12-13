@@ -84,7 +84,8 @@ export class Game {
     else if (action === 'reset') { this.deadline = 0; this.left = this.c.seconds*1000 }
     else throw Error('タイマー操作が不正です。')
   }
-  reset(now) {
+  reset(now,board=false) {
+    check(!this.board || this.phase!=='open','ボードの判定を確定してください。')
     check(this.phase !== 'finished', '新しい試合を開始してください。')
     const {r,w} = this.c
     if (!this.q) {
@@ -105,13 +106,49 @@ export class Game {
     if (this.phase !== 'open') this.openedAt = now
     this.phase = 'open'
     this.version++
+    this.board=this.c.r===19 || board ? {locked:false,answers:new Map()} : null
     if (r === 3 && !this.deadline) this.timer('start',now)
+  }
+  boardView() {
+    if (!this.board) return null
+    const {locked,answers}=this.board
+    return {locked,rows:Array.from(answers,([id,a])=>a.revealed?{id,text:a.text,mark:a.mark}:{id})}
+  }
+  boardAction(d,now) {
+    check(this.board && this.phase==='open','ボード受付中ではありません。')
+    const b=this.board, a=b.answers.get(d.id)
+    if (d.type==='reveal') {
+      check(d.id==null || a,'未提出です。')
+      b.locked=true
+      if (a) a.revealed=true
+      else for (const row of b.answers.values()) row.revealed=true
+    } else if (d.type==='mark') {
+      check(a?.revealed && ['yes','no',null].includes(d.mark),'公開済みの解答を選んでください。')
+      a.mark=d.mark
+    } else {
+      check(d.type==='commit' && b.locked,'先に公開してください。')
+      check([...b.answers.values()].every(v=>v.revealed && v.mark),'全ての提出済み解答を公開し、○×を付けてください。')
+      // 同時に確定し、公開順や採点順で順位が変わらないようにする。
+      const rank=this.winners.length+1
+      for (const [id,row] of b.answers) {
+        const p=this.byId(id)
+        p.combo=0
+        if (row.mark==='yes') {
+          p.correct++; p.score++
+          if (p.score>=this.c.n) { this.win(p); p.rank=rank }
+        } else {
+          p.wrong++; p.x++
+          if (p.x>=this.c.m) p.out=true
+        }
+      }
+      this.close(now)
+    }
   }
   eligible(p) {
     return !!(alive(p) && !p.lock && !p.bench && p.until < this.q)
   }
   can(id) {
-    return this.phase === 'open' && (this.c.r !== 3 || !!this.deadline)
+    return !this.board && this.phase === 'open' && (this.c.r !== 3 || !!this.deadline)
       && this.eligible(this.byId(id)) && !this.order.some(x => x.id === id)
   }
   buzz(id, version, now) {
@@ -258,9 +295,9 @@ export class Game {
     check(p && (delta===1 || delta===-1) && p.wrong+delta>=0,'誤答数を変更できません。')
     const {r,m}=this.c
     p.wrong+=delta
-    if ([0,5,15].includes(r)) p.x=p.wrong
+    if ([0,5,15,19].includes(r)) p.x=p.wrong
     if (this.phase==='finished' || p.rank) return
-    if ([0,5,15].includes(r)) p.out=p.x>=m
+    if ([0,5,15,19].includes(r)) p.out=p.x>=m
     if (r===18 && p.leg<=5) p.out=p.wrong>=4
     if (p.out) {
       this.disconnect(id)

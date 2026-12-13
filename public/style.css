@@ -145,3 +145,14 @@ dialog::backdrop { background:#0d272c80 }
 #hostPanel [data-shortcut]::after { content:attr(data-shortcut); display:block; font-size:12px; font-weight:normal; overflow-wrap:anywhere; margin-top:3px }
 #feed p.systemLog { font-size:13px; color:#466462; line-height:1.55; background:#f3f9f8; padding:7px 8px }
 #feed .systemLog b { color:#12695e; font-size:12px }
+#board { margin:16px 0; padding:14px; border-radius:14px; background:#edf7f5 }
+#cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:8px; margin:14px 0 }
+.answerCard { background:white; padding:12px; border-radius:10px; overflow-wrap:anywhere; display:flex; flex-direction:column }
+.answerCard strong { flex:1; padding:9px 0; font-size:20px; white-space:pre-wrap }
+.answerCard strong.muted { color:#5e7977; font-size:15px }
+.answerCard button { padding:6px 12px }
+.answerCard b { font-size:25px }
+.answerCard [aria-pressed=true] { background:#e7f3f2; box-shadow:inset 0 0 0 2px currentColor }
+#board small { display:block; margin-top:5px }
+#boardTools button,#startBoard { margin-bottom:8px }
+.controls .boardNext { grid-column:1 / -1 }

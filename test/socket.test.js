@@ -35,7 +35,17 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   const B=await send(b,{...join,name:'B'})
   assert((await send(watch,{...join,name:'観戦',role:'watch'})).me)
   const cmd={match:1,version:1}
+  const opening=new Promise(resolve=>{
+    function listen(state){
+      if(state.phase==='open'){a.off('state',listen);resolve([state])}
+    }
+    a.on('state',listen)
+  })
   assert((await send(h,{...cmd,type:'reset',version:0})).ok)
+  const [opened]=await opening
+  cmd.roundKey=opened.roundKey
+  assert(cmd.roundKey)
+  assert((await send(a,{...cmd,type:'buzz',roundKey:'old'})).error)
   assert((await send(watch,{...cmd,type:'buzz'})).error)
   const heard=peers.map(s=>new Promise(resolve=>{
     function listen(state,sound){
@@ -59,6 +69,21 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   const received=once(c,'state')
   assert.equal((await send(c,{...join,name:'B'})).me,B.me)
   const [rejoined]=await received
+  assert.equal(rejoined.q,2)
+  assert.equal(rejoined.phase,'open')
+  assert.notEqual(rejoined.roundKey,cmd.roundKey)
+  const leaked=[]
+  for(const peer of [a,c,watch]) peer.on('visibilityReport',rows=>leaked.push(rows))
+  const report=once(h,'visibilityReport')
+  a.emit('visibility',true)
+  assert.deepEqual((await report)[0],[{id:A.me,hidden:true,count:1}])
+  const handoff=once(c,'visibilityReport')
+  assert((await send(h,{type:'transfer',id:B.me,match:1})).ok)
+  assert.equal((await handoff)[0][0].hidden,true)
+  const back=once(c,'visibilityReport')
+  a.emit('visibility',false)
+  assert.equal((await back)[0][0].hidden,false)
+  assert.equal(leaked.length,2) // 新司会が受け取った交代時と復帰時のみ
   assert.equal(rejoined.members.find(v=>v.id===B.me).stats.score,1)
 })
 

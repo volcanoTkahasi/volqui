@@ -1,4 +1,4 @@
-import { randomBytes, createHmac } from 'node:crypto'
+﻿import { randomBytes, createHmac } from 'node:crypto'
 import { Game, check } from './game.js'
 
 export const EMPTY_MS = 30 * 60 * 1000
@@ -16,16 +16,51 @@ function roomId(v) {
   check(/^[\p{L}\p{N}_-]{1,32}$/u.test(id),'IDには日本語・英数字・ハイフン・_ が使えます。')
   return id
 }
+function readFlavor(value) {
+  if (value == null || (typeof value==='string' && !value.trim())) return ''
+  return text(value,60,'フレーバーテキスト')
+}
 function profile(data) {
   const name = text(data.name,40,'ニックネーム')
   const color = /^#[a-fA-F0-9]{6}$/.test(String(data.color)) ? String(data.color) : '#008673'
-  return {name,color,mode:data.mode === 'chat' ? 'chat' : 'voice'}
+  const flavor = readFlavor(data.flavor)
+  return {name,color,flavor,mode:data.mode === 'chat' ? 'chat' : 'voice'}
+}
+function announce(r,message) {
+  r.events.push({id:++r.counter,system:true,text:message})
+  if (r.events.length>60) r.events.shift()
+}
+function switchRole(r,m,player) {
+  if (m.player===player) return
+  const g=r.game
+  const p=g.byId(m.id)
+  if (player) check(r.members.filter(v=>v.player).length<60,'プレイヤーは60人までです。')
+  if (player && !p) {
+    // 固定メンバーの試合では、参加区分のみ先に変えて次の試合から出場する。
+    if (g.phase!=='finished' && !(g.q && [12,13,17,18].includes(g.c.r)) && g.players.length<60) {
+      if (m.saved) {
+        g.players.push({...m.saved,team:Math.floor(g.players.length/5)})
+        delete m.saved
+      } else g.add(m.id)
+    }
+  } else if (!player && p) {
+    g.disconnect(m.id)
+    if (!g.q && g.phase==='waiting' && !p.rank && !p.out) {
+      m.saved=p
+      g.players=g.players.filter(v=>v!==p)
+      g.players.forEach((v,i)=>{v.team=Math.floor(i/5)})
+    }
+  }
+  m.player=player
+  m.hidden=false
 }
 function elect(r,now) {
   if (r.host != null || now < r.electAt) return false
-  const m = r.members.find(v => v.sid && v.player)
+  const available=r.members.filter(v=>v.sid && v.player)
+  const m=r.game.players.map(p=>available.find(v=>v.id===p.id)).find(Boolean) || available[0]
   if (!m) return false
   r.host = m.id
+  announce(r,m.name+'さんが司会を自動で引き継ぎました')
   r.game.log(m.name+' が司会を引き継ぎました')
   return true
 }
@@ -49,14 +84,15 @@ export class Arena {
       room = {
         id, name:text(d.title,60,'ルーム名'), password:sign(id,pass),
         members:[], host:null, nextId:1, emptyAt:null, electAt:0,
-        game:new Game(d.rules), messages:[], counter:0, match:1
+        game:new Game(d.rules), messages:[], events:[], counter:0, match:1
       }
     }
     check(room,'ルームがありません。IDを確認してください。休止・再起動で終了した可能性もあります。')
     let m
     if (d.type === 'resume') {
       m = room.members.find(v => v.token === d.token)
-      check(m && !m.sid,'再接続できません。名前とパスワードで再入室してください。')
+      if (m?.sid) throw Object.assign(Error('前の接続がまだ有効です。'),{code:'RESUME_BUSY'})
+      check(m,'再接続できません。名前とパスワードで再入室してください。')
     } else {
       check(room.password === sign(id,pass),'パスワードが違います。')
       const info = profile(d)
@@ -70,7 +106,7 @@ export class Arena {
       } else {
         check(room.members.length < 100,'ルームが満員です。')
         if (player) {
-          check(room.game.players.length < 60,'プレイヤーは60人までです。')
+          check(room.game.players.length < 60 && room.members.filter(v=>v.player).length < 60,'プレイヤーは60人までです。')
           check(!room.game.q || ![12,13,17,18].includes(room.game.c.r),'このルールは試合中の新規参加ができません。観戦を選んでください。')
           check(room.game.phase !== 'finished','試合終了後は観戦を選んでください。')
         }
@@ -80,8 +116,13 @@ export class Arena {
       }
       m.token = ticket()
     }
+    const returning=!!m.joined
+    m.joined=true
     m.sid = sid
     if (making || (room.host == null && (room.lastHost === m.id || m.id === 1))) room.host = m.id
+    if (making) announce(room,m.name+'さんが司会としてルームを作成しました')
+    else if (room.host===m.id) announce(room,m.name+'さんが司会に復帰しました')
+    else announce(room,m.name+'さんが'+(m.player?'プレイヤー':'観戦者')+'として'+(returning?'復帰':'入室')+'しました')
     room.emptyAt = null
     elect(room,now)
     this.connections.set(sid,{room,m})
@@ -94,7 +135,10 @@ export class Arena {
     const {room:r,m} = entry
     this.connections.delete(sid)
     m.sid = null
+    m.hidden=false
+    r.visibilityDirty=true
     r.game.disconnect(m.id)
+    announce(r,(r.host===m.id?'【司会】':'')+m.name+'さん'+(explicit?'が退出しました':'の接続が切れました'))
     if (r.host === m.id) {
       r.lastHost = m.id
       r.host = null
@@ -123,18 +167,26 @@ export class Arena {
     const g = r.game
     const target = r.members.find(v => v.id === d.id)
     let sound
-    if (d.type === 'profile') {
+    if (d.type==='role') {
+      check(d.match===r.match && typeof d.player==='boolean','参加区分を確認してください。')
+      if (m.player!==d.player) {
+        switchRole(r,m,d.player)
+        announce(r,m.name+'さんが'+(m.player?(g.byId(m.id)?'プレイヤーに移りました':'次の試合から参加します'):'観戦に移りました'))
+      }
+    } else if (d.type === 'profile') {
       const info = profile(d)
       check(!r.members.some(v => v !== m && v.name === info.name),'その名前はすでに使われています。')
+      if (info.name!==m.name) announce(r,m.name+'さんが名前を「'+info.name+'」に変更しました')
       Object.assign(m,info)
     } else if (d.type === 'chat') {
       const msg = text(d.text,300,'チャット')
       const answer = m.mode === 'chat' && m.id === g.first && d.version === g.version && d.match === r.match
       r.messages.push({id:++r.counter,name:m.name,color:m.color,text:msg,answer:answer ? g.q : 0,
-        match:r.match,sender:m.id})
+        version:g.version,match:r.match,sender:m.id})
       if (r.messages.length > 60) r.messages.shift()
     } else if (d.type === 'buzz') {
       check(m.player && d.match === r.match,'この試合では押せません。')
+      check(r.roundKey && d.roundKey===r.roundKey,'受付が変わりました。')
       g.buzz(m.id,d.version,now)
       sound = 'buzz'
     } else {
@@ -142,16 +194,26 @@ export class Arena {
       check(d.match === r.match,'試合が変わりました。')
       if (d.type === 'transfer') {
         check(target?.sid && target !== m && (target.player || target.id === 1),'オンラインのプレイヤーか作成者を選んでください。')
+        switchRole(r,m,true)
         r.host = target.id
+        announce(r,m.name+'さんから'+target.name+'さんに司会が交代しました')
         g.log(target.name+' に司会を交代')
       } else if (d.type === 'newGame') {
         const next = new Game(d.rules)
         r.members = r.members.filter(v => v.sid || v.id === 1)
-        for (const v of r.members) if (v.player) next.add(v.id)
+        for (const v of r.members) {
+          delete v.saved
+          v.hiddenCount=v.hidden?1:0
+          if (v.player) next.add(v.id)
+        }
         r.game = next
         r.match++
+        announce(r,m.name+'さんが新しい試合を準備しました（第'+r.match+'試合）')
       } else if (d.type === 'timer') {
         g.timer(d.action,now)
+      } else if (d.type==='wrong') {
+        g.adjustWrong(d.id,d.delta,now)
+        g.log(target.name+' の誤答数を手動変更 '+(d.delta>0?'+1':'−1'))
       } else if (d.type === 'adjust') {
         g.adjust(d.id,d.delta)
         g.log(target.name+' の得点を手動変更 '+(d.delta > 0 ? '+1' : '−1'))
@@ -161,15 +223,18 @@ export class Arena {
         g.win(p)
         g.finish(now)
         g.log(target.name+' 手動勝ち抜け')
+        announce(r,target.name+'さんが手動判定で勝ち抜けました')
       } else {
         check(g.version === d.version,'問題が変わりました。')
         if (d.type === 'reset') {
-          check(r.members.some(v => v.player && v.sid),'参加者を待ってください。')
+          check(r.members.some(v => v.player && v.sid && g.byId(v.id)),'参加者を待ってください。')
           g.reset(now)
+          r.roundKey = ticket()
         } else {
           check(g.phase === 'open','先にリセットを押してください。')
           if (d.type === 'skip') {
             g.log('スルー')
+            announce(r,'第'+g.q+'問　スルー')
             g.close(now)
             sound = 'skip'
           } else {
@@ -177,23 +242,42 @@ export class Arena {
             const name = r.members.find(v => v.id === g.first).name
             g.judge(d.type === 'yes',d.id,now)
             g.log(name+(d.type === 'yes' ? ' ○' : ' ×'))
+            announce(r,'第'+g.q+'問　'+name+'さん　'+(d.type==='yes'?'○ 正解':'× 誤答'))
+            if (d.type==='yes' && g.phase==='closed') {
+              const paused = g.c.r===3 && !g.deadline
+              g.reset(now)
+              if (paused) g.pause(now)
+              r.roundKey = ticket()
+            }
             sound = d.type
           }
         }
       }
     }
+    if (d.type==='wrong' || d.type==='adjust') announce(r,'【司会】'+m.name+'　'+g.history[0].text)
     return {room:r,sound}
+  }
+  visibility(sid,hidden) {
+    const entry=this.connections.get(sid)
+    if (!entry || typeof hidden!=='boolean') return
+    const {room,m}=entry
+    if (!m.player || !room.game.byId(m.id) || !!m.hidden===hidden) return
+    m.hidden=hidden
+    if (hidden) m.hiddenCount=(m.hiddenCount||0)+1
+    return room
   }
   snapshot(r, now = Date.now()) {
     const g = r.game
-    const members = r.members.map(({id,name,mode,player,color,sid}) => {
+    const ranks = g.limitRanks()
+    const members = r.members.map(({id,name,mode,player,color,flavor,sid}) => {
       const p = g.byId(id)
-      return {id,name,mode,player,color,online:!!sid,can:!!sid && g.can(id),
-        stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
+      return {id,name,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
+        limitRank:ranks.get(id),stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
     })
-    return {room:r.id,title:r.name,match:r.match,host:r.host,members,chat:r.messages,
-      q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
+    return {room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
+      roundKey:g.phase==='open'?r.roundKey:null,limitReached:!!g.limitReached,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
       history:g.history,left:g.remaining(now),running:!!g.deadline}
   }
 }
+
 

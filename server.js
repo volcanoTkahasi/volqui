@@ -18,8 +18,31 @@ export function createApp() {
   app.get('/room',(_req,res) => res.sendFile('index.html',{root:web}))
   app.use(express.static(web,{maxAge:0}))
 
+  // 同じイベントループ内の押下を先に記録し、全員分の状態生成は一度にまとめる。
+  const pending = new Map()
+  function queueBuzz(room) {
+    if (pending.has(room)) return
+    pending.set(room,setImmediate(()=>broadcast(room,'buzz')))
+  }
+  function reportVisibility(room) {
+    const sid=room.members.find(v=>v.id===room.host)?.sid
+    if (sid) io.to(sid).emit('visibilityReport',room.members
+      .filter(v=>v.hiddenCount)
+      .map(v=>({id:v.id,hidden:!!v.hidden,count:v.hiddenCount})))
+  }
   function broadcast(room,sound) {
+    if (pending.has(room)) {
+      clearImmediate(pending.get(room))
+      pending.delete(room)
+      if (!sound && room.game.phase==='open' && room.game.order.length) sound='buzz'
+    }
     io.to(channel(room)).emit('state',arena.snapshot(room),sound ?? null)
+    if (room.reportHost!==room.host || room.reportMatch!==room.match || room.visibilityDirty) {
+      room.reportHost=room.host
+      room.reportMatch=room.match
+      room.visibilityDirty=false
+      reportVisibility(room)
+    }
   }
   const clock = setInterval(() => {
     for (const {room,sound} of arena.tick()) broadcast(room,sound)
@@ -29,9 +52,13 @@ export function createApp() {
 
   io.on('connection',socket => {
     let from = 0, requests = 0
+    socket.on('visibility',hidden=>{
+      const room=arena.visibility(socket.id,hidden)
+      if (room) reportVisibility(room)
+    })
     socket.on('command',(data,callback) => {
       const ack = typeof callback === 'function' ? callback : () => {}
-      const now = Date.now()
+      const now = performance.timeOrigin + performance.now()
       if (now-from >= 1000) { from = now; requests = 0 }
       if (++requests > 24) return ack({error:'操作が多すぎます。少し待ってください。'})
       try {
@@ -53,10 +80,12 @@ export function createApp() {
         if (current?.game.expire(now)) broadcast(current,'end')
         // 押下判定の前に非同期の処理を挟まない。受信順のまま配列に追加する。
         const {room,sound} = arena.act(socket.id,data,now)
-        broadcast(room,sound)
+        if (data.type==='role') room.visibilityDirty=true
+        if (data.type==='buzz') queueBuzz(room)
+        else broadcast(room,sound)
         ack({ok:true})
       } catch (err) {
-        ack({error:err.message || '操作できませんでした。'})
+        ack({retry:err.code==='RESUME_BUSY',error:err.message || '操作できませんでした。'})
       }
     })
     socket.on('disconnect',() => {

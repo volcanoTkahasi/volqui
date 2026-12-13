@@ -48,6 +48,7 @@
           <label><input type="radio" name="role" value="play" checked> 参加</label>
           <label><input type="radio" name="role" value="watch"> 観戦</label>
         </div>
+        <small>選手として参加中は、タブ切替や最小化などで画面が非表示になると司会に状態と回数が伝わります。移動先は取得しません。</small>
         <div id="ruleFields"></div>
         <button id="submit" class="green full">作成して司会になる</button>
       </form>
@@ -56,8 +57,10 @@
   <section id="game" hidden>
     <div class="bar roomTitle">
       <div><h1 id="roomName"></h1><small id="roomCode"></small></div>
-      <div class="row"><button id="invite">招待URLをコピー</button><button id="leave">退出</button></div>
+      <div class="row"><button id="switchRole"></button><button id="invite">招待URLをコピー</button><button id="leave">退出</button></div>
     </div>
+    <p class="sub" id="visibilityNote">選手の画面が非表示になると司会に通知されます。移動先は取得しません。</p>
+    <p id="awayReport" role="status" hidden></p>
     <div class="layout">
       <div class="box stage">
         <div class="bar">

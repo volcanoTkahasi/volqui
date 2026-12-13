@@ -18,6 +18,8 @@ export function config(raw = {}) {
     l: l ? number(raw.l ?? l, r === 15 ? 0 : 1, r === 15 ? 100 : 9999, 'L') : 0,
     w: r === 12 ? 1 : number(raw.w ?? 1, 1, 60, '勝ち抜け人数'),
     limit: number(raw.limit ?? 0, 0, 9999, '限定問題数'),
+    timerEnabled: r === 3 || raw.timerEnabled !== false,
+    fewerWrong: raw.fewerWrong !== false,
     seconds: number(raw.seconds ?? 180, 1, 86400, 'タイマー'),
     bonus: [0,1,2,4,5,6,15].includes(r) ? number(raw.bonus ?? 0, 0, 2, '連答') : 0,
     single: raw.single === true
@@ -74,6 +76,7 @@ export class Game {
     return true
   }
   timer(action, now) {
+    check(this.c.timerEnabled, 'タイマーはオフです。')
     check(this.phase !== 'finished', '試合は終了しています。')
     if (action === 'start') {
       if (!this.deadline) this.deadline = now + (this.left || this.c.seconds*1000)
@@ -140,9 +143,32 @@ export class Game {
     }
   }
   close(now) {
-    this.phase = this.c.limit && this.q >= this.c.limit ? 'finished' : 'closed'
-    if (this.phase === 'finished') this.pause(now)
+    this.phase = 'closed'
     this.finish(now)
+    if (this.phase !== 'finished' && this.c.limit && this.q >= this.c.limit) {
+      this.phase = 'finished'
+      this.pause(now)
+      this.limitReached = true
+      this.log('限定問題数に到達')
+    }
+  }
+  limitRanks() {
+    const ranks = new Map()
+    if (!this.limitReached) return ranks
+    const {r,fewerWrong} = this.c
+    const entries = this.players.filter(p=>alive(p) && (r!==17 || this.team(p)[0]===p)).map(p=>{
+      const group = r===17 ? this.team(p) : [p]
+      const value = r===17 ? this.total(p) : r===0 ? p.correct : p.score
+      return {group,value,sets:r===11?p.sets:0,wrong:group.reduce((n,v)=>n+v.wrong,0)}
+    })
+    const compare = (a,b) => b.sets-a.sets || b.value-a.value || (fewerWrong ? a.wrong-b.wrong : 0)
+    entries.sort(compare)
+    let rank
+    entries.forEach((e,i)=>{
+      if (!i || compare(entries[i-1],e)) rank=this.winners.length+i+1
+      for (const p of e.group) ranks.set(p.id,rank)
+    })
+    return ranks
   }
   award(p, other, target) {
     const {r,n,m,bonus} = this.c
@@ -226,6 +252,20 @@ export class Game {
     }
     if (ok || this.c.single || endSet) this.close(now)
     else this.finish(now)
+  }
+  adjustWrong(id,delta,now) {
+    const p=this.byId(id)
+    check(p && (delta===1 || delta===-1) && p.wrong+delta>=0,'誤答数を変更できません。')
+    const {r,m}=this.c
+    p.wrong+=delta
+    if ([0,5,15].includes(r)) p.x=p.wrong
+    if (this.phase==='finished' || p.rank) return
+    if ([0,5,15].includes(r)) p.out=p.x>=m
+    if (r===18 && p.leg<=5) p.out=p.wrong>=4
+    if (p.out) {
+      this.disconnect(id)
+      if (this.q) this.finish(now)
+    }
   }
   adjust(id, delta) {
     const p = this.byId(id)

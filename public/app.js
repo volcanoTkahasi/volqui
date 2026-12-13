@@ -1,4 +1,4 @@
-import { rules } from './rules.js'
+﻿import { rules } from './rules.js'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -14,11 +14,12 @@ function store(area,key,value) {
     else window[area].setItem(key,JSON.stringify(value))
   } catch { return null }
 }
-const pref = {name:'',mode:'voice',color:'#008673',volume:70,key:'Space',delay:0,
+const pref = {flavor:'',name:'',mode:'voice',color:'#008673',volume:70,key:'Space',delay:0,
   ...store('localStorage','volqui.preferences')}
 function save() { store('localStorage','volqui.preferences',pref) }
+let inFlight = null
 let state = null, me = null, making = true, busy = false, queued = null, soundContext
-let tempKey, listening = false, baseTime = 0, lastChat = '', noticeTimer, timerActive = false
+let draftKeys, listening = false, baseTime = 0, lastChat = '', noticeTimer, timerActive = false
 const socket = window.io ? window.io({autoConnect:false}) : null
 const person = id => state?.members.find(p => p.id === id)
 const self = () => person(me)
@@ -42,9 +43,18 @@ function modal(title,html) {
 $('close').onclick = () => $('dialog').close()
 $('dialog').onclose = () => { listening = false; $('content').replaceChildren() }
 
+const clips=new Map()
+const effects={buzz:'早押し',yes:'正解',no:'誤答',skip:'スルー',end:'時間終了'}
 function audio() {
   try {
-    soundContext ??= new AudioContext()
+    if (!soundContext) {
+      soundContext=new AudioContext()
+      for (const key of Object.keys(effects)) {
+        fetch('/se/'+key+'.wav').then(res=>res.arrayBuffer())
+          .then(data=>soundContext.decodeAudioData(data))
+          .then(buffer=>clips.set(key,buffer)).catch(()=>{})
+      }
+    }
     if (soundContext.state !== 'running') soundContext.resume().catch(()=>{})
   } catch {}
 }
@@ -53,6 +63,14 @@ document.addEventListener('keydown',audio)
 function tone(type,volume = pref.volume) {
   const ctx = soundContext
   if (!ctx || !volume || !type) return
+  if (clips.has(type)) {
+    const source=ctx.createBufferSource(), gain=ctx.createGain()
+    source.buffer=clips.get(type)
+    gain.gain.value=volume/100
+    source.connect(gain).connect(ctx.destination)
+    source.start()
+    return
+  }
   let t = ctx.currentTime
   const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], skip:[330]}
   for (const hz of notes[type] || []) {
@@ -72,7 +90,7 @@ function send(data,onSuccess,always) {
     return
   }
   socket.timeout(9000).emit('command',data,(err,res) => {
-    always?.()
+    always?.(!err && !!res && !res.error)
     if (err || !res || res.error) {
       notify(res?.error || '応答がありません。通信状況を確認してください。')
       return
@@ -92,11 +110,29 @@ function setRules(root,initial = {}) {
   const sel = id => root.querySelector('#'+id)
   const nval = id => Number(sel(id)?.value || 0)
   root.innerHTML = '<label>ルール<select id="rule">'+options(rules.map(x=>x[0]),initial.r ?? 0)+'</select></label>'+
-    '<p class="sub" id="desc"></p><div id="params"></div><details><summary>詳細設定</summary>'+
-    '<div id="extra"></div><div class="row">'+number('seconds','制限時間（秒）',initial.seconds ?? 180,1,86400)+
-    number('limit','問題数（0で無制限）',initial.limit ?? 0,0)+'</div>'+
+    '<p class="sub" id="desc"></p><div id="params"></div>'+
+    number('limit','限定問題数（0で無制限）',initial.limit ?? 0,0)+
+    '<div id="limitOptions"><small id="limitHint"></small><label>同点時の順位<select id="tie">'+
+    options(['×が少ない方が上','同順位'],initial.fewerWrong===false?1:0)+'</select></label></div>'+
+    '<div class="row"><label>タイマー<select id="timerEnabled">'+options(['オフ','オン'],initial.timerEnabled===false?0:1)+'</select></label>'+
+    number('seconds','制限時間（秒）',initial.seconds ?? 180,1,86400)+'</div><small id="raceHint">Time Race はタイマー必須です。</small>'+
+    '<details><summary>詳細設定</summary><div id="extra"></div>'+
     '<label>誤答時<select id="single">'+options(['次の人へ（エンドレス）','問題を終了（シングル）'],initial.single?1:0)+'</select></label></details>'
+  let timerChoice = sel('timerEnabled').value
+  function refresh() {
+    const r=nval('rule'), race=r===3
+    sel('timerEnabled').disabled=race
+    sel('timerEnabled').value=race?'1':timerChoice
+    sel('raceHint').hidden=!race
+    sel('seconds').parentElement.hidden=sel('seconds').disabled=!nval('timerEnabled')
+    sel('limitOptions').hidden=!nval('limit')
+    const basis=r===0?'正解数':r===17?'チームの積':r===11?'獲得セット数、次に得点':'得点'
+    sel('limitHint').textContent='最終問の終了時に、勝ち抜け・失格を除いて'+basis+'で順位を決めます。'
+  }
+  sel('timerEnabled').onchange=e=>{timerChoice=e.target.value;refresh()}
+  sel('limit').oninput=refresh
   function change() {
+    refresh()
     const r = nval('rule'), [,n,m,l,desc] = rules[r], c = r===initial.r ? initial : {}
     const life = [12,13].includes(r)
     sel('desc').textContent = desc
@@ -119,7 +155,8 @@ function setRules(root,initial = {}) {
   sel('rule').onchange = change
   change()
   return () => ({
-    r:nval('rule'),n:nval('n'),m:nval('m'),l:nval('l'),w:nval('w')||1,seconds:nval('seconds'),
+    r:nval('rule'),n:nval('n'),m:nval('m'),l:nval('l'),w:nval('w')||1,seconds:nval('timerEnabled')?nval('seconds'):(initial.seconds??180),
+    timerEnabled:!!nval('timerEnabled'),fewerWrong:!nval('tie'),
     limit:nval('limit'),bonus:nval('bonus'),single:!!nval('single'),
     table:nval('custom') ? Array.from({length:nval('n')},(_,i)=>nval('sw'+i)) : null
   })
@@ -167,10 +204,10 @@ $('entryForm').onsubmit = e => {
   $('submit').disabled = true
   send({type:making?'create':'join',room:$('roomId').value,title:$('title').value,
     name:$('nickname').value.trim(),password:$('password').value,role:document.querySelector('[name=role]:checked').value,
-    color:pref.color,mode:pref.mode,rules:making ? readRules() : undefined},joined,
+    flavor:pref.flavor,color:pref.color,mode:pref.mode,rules:making ? readRules() : undefined},joined,
     ()=>{busy=false;$('submit').disabled=false})
 }
-function clearQueued() { clearTimeout(queued); queued = null }
+function clearQueued() { inFlight=null; clearTimeout(queued); queued = null }
 function lobby(id) {
   clearQueued()
   state = null; me = null; lastChat = ''
@@ -180,27 +217,56 @@ function lobby(id) {
   else $('back').onclick()
   document.title = 'ボルクイ ｜ オンライン早押しクイズ'
 }
-function resume() {
+function resume(attempt=0) {
   $('connection').textContent = '● 接続済み'
   const id = getId(),token = id && store('sessionStorage',storageKey(id))
   if (!token) return
   busy = true
   $('submit').disabled = true
-  let ok = false
+  const connection = socket.id
   socket.timeout(8000).emit('command',{type:'resume',room:id,token},(err,res)=>{
+    if (res?.retry && attempt<5) {
+      setTimeout(()=>{
+        if (socket.connected && socket.id===connection) resume(attempt+1)
+      },400)
+      return
+    }
     busy=false; $('submit').disabled=false
-    if (!err && res?.me) { ok=true; joined(res) }
-    if (!ok && socket.connected) {
+    if (!err && res?.me) return joined(res)
+    if (socket.connected) {
       lobby(id)
       notify(res?.error || '同じ名前を入力して再入室してください。')
     }
   })
 }
 if (getId()) entry(false,getId())
+let visibilityReport=[]
+function ownPlayerChanged(prev,next) {
+  return !prev || prev.match!==next.match || !prev.members.find(v=>v.id===me)?.player
+}
+function shareVisibility() {
+  if (socket?.connected && self()?.player && self().stats) socket.emit('visibility',document.hidden)
+}
+document.addEventListener('visibilitychange',shareVisibility)
+function showReport() {
+  const rows=visibilityReport.filter(row=>person(row.id)?.player && row.id!==me)
+  const box=$('awayReport')
+  box.hidden=!host() || !rows.length
+  box.textContent=box.hidden?'':'画面の非表示　'+rows.map(row=>{
+    const v=person(row.id)
+    return v.name+'（'+(!v.online?'切断中':row.hidden?'非表示中':'復帰済み')+'・'+row.count+'回）'
+  }).join('、')
+}
 if (socket) {
-  socket.on('connect',resume)
+  let firstState=true
+  socket.on('connect',()=>{firstState=true})
+  socket.on('visibilityReport',rows=>{
+    if (host()) { visibilityReport=rows; showReport() }
+  })
+  socket.on('connect',()=>resume())
   socket.on('disconnect',()=>{
     $('connection').textContent = '再接続中…'
+    busy=false; $('submit').disabled=false
     clearQueued()
     if (state) { $('push').disabled=true; notify('通信が切れました。再接続を試みます。') }
   })
@@ -210,10 +276,13 @@ if (socket) {
     const prev=state
     const focus = (prev?.first !== me || prev?.version !== next.version) && next.first === me
     state=next
+    if (!host() || !prev || prev.match!==next.match) visibilityReport=[]
+    if (ownPlayerChanged(prev,next) || firstState) shareVisibility()
+    firstState=false
     if (!self()) return
     if (!prev || prev.version !== state.version || prev.match !== state.match || !self().can) clearQueued()
-    if (!prev || self().name!==pref.name || self().color!==pref.color || self().mode!==pref.mode) {
-      Object.assign(pref,{name:self().name,mode:self().mode,color:self().color})
+    if (!prev || self().flavor!==pref.flavor || self().name!==pref.name || self().color!==pref.color || self().mode!==pref.mode) {
+      Object.assign(pref,{flavor:self().flavor,name:self().name,mode:self().mode,color:self().color})
       save()
     }
     baseTime=performance.now()
@@ -221,6 +290,7 @@ if (socket) {
     $('home').hidden = true; $('game').hidden = false
     render()
     tone(sound)
+    if (prev?.version!==next.version && document.activeElement===$('message') && !$('message').value) $('message').blur()
     if (focus && self().mode==='chat' && !$('dialog').open) $('message').focus()
   })
   socket.connect()
@@ -233,33 +303,96 @@ $('leave').onclick = () => {
   const id=state.room
   command('leave',{},()=>{if(me!==1) store('sessionStorage',storageKey(id),null);lobby('')})
 }
+$('switchRole').onclick=()=>command('role',{player:!self().player})
 $('invite').onclick = async () => {
   const link = location.origin + url(state.room)
   try { await navigator.clipboard.writeText(link); notify('招待URLをコピーしました。') }
   catch { prompt('招待URLをコピーしてください。',link) }
 }
-function keyLabel(code) { return code.replace(/^Key|^Digit/,'') }
+const keyActions={buzz:'早押し',yes:'○ 正解',no:'× 誤答',skip:'スルー',reset:'リセット',toggleTime:'タイマー開始／停止',rewind:'時間を戻す'}
+const defaultKeys={buzz:'Space'}
+function keyLabel(code) { return code ? code.replace(/^Key|^Digit/,'') : '未設定' }
+function savedKeys() { return {...pref.shortcuts,buzz:pref.key} }
+function keyButton(action) {
+  return document.querySelector('[data-cmd="'+action+'"]') || $(action)
+}
+function refreshKeys() {
+  document.getElementById("keyError").textContent=''
+  for(const b of document.querySelectorAll('[data-bind]')) {
+    const action=b.dataset.bind
+    b.textContent=listening===action?'キーを押す':keyLabel(draftKeys[action])
+    b.classList.toggle('binding',listening===action)
+    b.nextElementSibling.disabled=!draftKeys[action]
+  }
+}
+function keyError(message) {
+  const b=document.querySelector('.binding')
+  if (b) b.parentElement.after(document.getElementById("keyError"))
+  document.getElementById("keyError").textContent=message
+}
+function captureKey(e) {
+  e.preventDefault()
+  if (e.repeat || e.isComposing) return
+  if (e.code==='Escape') { listening=false; refreshKeys(); notify(''); return }
+  if (!e.code || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || /^(Shift|Control|Alt|Meta|Tab|CapsLock|F[0-9]+$|Unidentified)/.test(e.code)) {
+    keyError('修飾キーやファンクションキーを使わず、単独のキーを押してください。')
+    return
+  }
+  const other=Object.keys(keyActions).find(k=>k!==listening && draftKeys[k]===e.code)
+  if (other) { keyError('「'+keyActions[other]+'」に設定済みです。別のキーを押してください。'); return }
+  draftKeys[listening]=e.code
+  listening=false
+  refreshKeys()
+  notify('')
+}
 $('personal').onclick = () => {
-  tempKey = pref.key
+  draftKeys=savedKeys()
+  listening=false
   modal('個人設定',`<form id="prefs">
     <label>ニックネーム（40文字以内）<input id="pname" value="${esc(self()?.name ?? ($('nickname').value || pref.name))}" ${state?'required':''}></label>
+    <label>フレーバーテキスト（任意・60文字以内）<input id="flavor" placeholder="例　地理ならおまかせ！" value="${esc(self()?.flavor ?? pref.flavor)}"></label>
+    <small>参加者一覧の名前の下に全員に向けて表示されます。</small>
     <label>プレイヤーカラー<input id="color" type="color" value="${esc(pref.color)}"></label>
     <label>解答方法<select id="mode">${options(['発声解答','チャット解答'],pref.mode==='chat'?1:0)}</select></label>
     <small>発声は別途通話アプリなどを使ってください。</small>
-    <button class="full" type="button" id="key">早押しキー　${esc(keyLabel(tempKey))}　変更</button>
+    <fieldset id="bindings"><legend>キーコンフィグ</legend>
+      <small>キー欄を選んでから割り当てたいキーを押します。Escで変更を中止できます。</small>
+      <div id="keyRows"></div><p id="keyError" class="red" role="alert"></p>
+      <button type="button" id="defaultKeys">キーを初期設定に戻す</button>
+    </fieldset>
     <label>効果音　<output id="volumeLabel">${pref.volume}%</output>
       <input type="range" id="volume" min="0" max="100" value="${pref.volume}"></label>
+    <div class="row" id="previewSounds">${Object.entries(effects).map(([k,label])=>'<button type="button" data-se="'+k+'">'+label+'</button>').join('')}</div>
     ${number('delay','Delay（送信を遅らせる時間・ミリ秒）',pref.delay,0,10000)}
     <small>1000ミリ秒で1秒。0で即時送信します。</small>
     <button class="full green">保存</button></form>`)
-  $('key').onclick = () => { listening=true; $('key').textContent='設定するキーを押してください' }
+  $('keyRows').innerHTML=Object.entries(keyActions).map(([action,label])=>
+    (action==='yes'?'<strong>司会用</strong>':'')+
+    '<div class="keyRow"><span>'+label+'</span><button type="button" data-bind="'+action+'" aria-label="'+label+'のキーを変更"></button>'+
+    '<button type="button" data-clear="'+action+'" aria-label="'+label+'のキーを解除">解除</button></div>').join('')
+  refreshKeys()
+  $('keyRows').onclick=e=>{
+    const {bind,clear}=e.target.dataset
+    if (!bind && !clear) return
+    listening=bind || false
+    if (clear) delete draftKeys[clear]
+    refreshKeys()
+    notify('')
+  }
+  $('defaultKeys').onclick=()=>{
+    draftKeys={...defaultKeys}; listening=false; refreshKeys(); notify('')
+  }
+  $('previewSounds').onclick=e=>{ if(e.target.dataset.se) tone(e.target.dataset.se,+$('volume').value) }
   $('volume').oninput = () => { $('volumeLabel').textContent=$('volume').value+'%' }
   $('volume').onchange = () => tone('buzz',Number($('volume').value))
   $('prefs').onsubmit = e => {
     e.preventDefault()
-    const data = {name:$('pname').value.trim(),color:$('color').value,mode:$('mode').value==='1'?'chat':'voice'}
+    const data = {flavor:$('flavor').value.trim(),name:$('pname').value.trim(),color:$('color').value,mode:$('mode').value==='1'?'chat':'voice'}
+    if ([...data.flavor].length>60) return notify('フレーバーテキストは60文字以内にしてください。')
     if ([...data.name].length>40) return notify('名前は40文字以内にしてください。')
-    const local = {key:tempKey,volume:+$('volume').value,delay:+$('delay').value}
+    if (listening) return notify('キーを押すか、Escで変更を中止してください。')
+    const {buzz='',...shortcuts}=draftKeys
+    const local = {key:buzz,shortcuts,volume:+$('volume').value,delay:+$('delay').value}
     function apply() {
       Object.assign(pref,data,local); save()
       $('nickname').value=data.name
@@ -271,12 +404,16 @@ $('personal').onclick = () => {
   }
 }
 function press() {
-  if (!socket?.connected || !self()?.can || queued || $('dialog').open) return
-  const current = stamp()
+  if (!socket?.connected || !self()?.can || inFlight || queued || $('dialog').open) return
+  const current = {...stamp(),roundKey:state.roundKey}
   function submit() {
     queued=null
     if (socket.connected && self()?.can && current.version===state.version && current.match===state.match) {
-      send({type:'buzz',...current})
+      inFlight=current
+      send({type:'buzz',...current},null,ok=>{
+        if(!ok && inFlight===current){inFlight=null;if(self())renderPush()}
+      })
+      renderPush()
     }
   }
   if (pref.delay) { queued=setTimeout(submit,pref.delay); renderPush() }
@@ -286,15 +423,19 @@ $('push').onpointerdown = e => { if (e.button===0) press() }
 $('push').onclick = e => { if (e.detail===0) press() }
 document.addEventListener('keydown',e=>{
   if ($('dialog').open) {
-    if (listening && e.code!=='Escape') {
-      e.preventDefault()
-      if (!e.code || e.repeat || e.altKey || e.ctrlKey || e.metaKey || /^(Shift|Control|Alt|Meta|Tab|F\d+$)/.test(e.code)) return
-      tempKey=e.code; listening=false; $('key').textContent='早押しキー　'+keyLabel(tempKey)+'　変更'
-    }
+    if (listening) captureKey(e)
     return
   }
-  if (!state || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
-  if (e.code===pref.key && self()?.player) { e.preventDefault(); if (!e.repeat) press() }
+  if (!state || !socket?.connected || !e.code || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+      e.target.isContentEditable || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
+  const keys=savedKeys()
+  const action=Object.keys(keyActions).find(k=>keys[k]===e.code)
+  if (!action || (action==='buzz' ? !self()?.player : !host())) return
+  e.preventDefault()
+  if (e.repeat) return
+  if (action==='buzz') return press()
+  const button=keyButton(action)
+  if (!button.hidden && !button.disabled) button.click()
 })
 $('chatForm').onsubmit = e => {
   e.preventDefault()
@@ -309,14 +450,15 @@ $('chatForm').onsubmit = e => {
 function renderPush() {
   const p=self()
   $('push').hidden=!p.player
-  $('push').disabled=!p.can || !!queued || !socket?.connected
+  $('push').disabled=!p.can || !!inFlight || !!queued || !socket?.connected
   $('pushHint').textContent=queued?'送信待ち…':state.first===me?
     (p.mode==='chat'?'チャットで解答':'発声で解答'):p.can?keyLabel(pref.key)+' ／ '+pref.delay+' ms':playerStatus(p)
 }
 function playerStatus(v) {
   const p=v.stats, x=state.order.find(o=>o.id===v.id)
   if (!v.online) return '切断中'
-  if (!p) return '観戦'
+  if (!v.player) return '観戦中'
+  if (!p) return '次の試合から参加'
   if (p.rank) return p.rank+'位 勝ち抜け'
   if (p.out) return '失格'
   if (p.lock) return 'ロック'
@@ -344,34 +486,40 @@ function playerDetail(p) {
   }
 }
 function renderRoster() {
-  const all=state.members,players=all.filter(v=>v.player),r=state.rules.r
+  const all=state.members,players=all.filter(v=>v.stats),r=state.rules.r
   const score=v=>r===17?v.total:r===11?v.stats.sets*10000+v.stats.score:v.stats.score
   const final=state.phase==='finished'
   const ranked=players.filter(v=>!v.stats.out && !v.stats.rank)
   if (final && r!==17) players.sort((a,b)=>(a.stats.rank||999)-(b.stats.rank||999) ||
-    Number(!!a.stats.out)-Number(!!b.stats.out) || score(b)-score(a))
+    Number(!!a.stats.out)-Number(!!b.stats.out) || (state.limitReached?a.limitRank-b.limitRank:score(b)-score(a)))
   const passed = players.filter(v=>v.stats.rank).length
-  $('rosterTitle').textContent=(final?'試合結果':'参加者')+'　'+players.filter(v=>v.online).length+'人接続中'
+  $('rosterTitle').textContent=(final?'試合結果':'参加者')+'　'+players.filter(v=>v.player && v.online).length+'人接続中'
   $('roster').innerHTML=players.map(v=>{
     const p=v.stats
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
-      '<div class="team">チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
-    const rank=final&&!p.rank&&!p.out&&r!==17 ? (1+passed+ranked.filter(x=>score(x)>score(v)).length)+'位　':''
+      '<div class="team">'+(v.limitRank?v.limitRank+'位　':'')+'チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
+    const rank=v.limitRank && r!==17 ? v.limitRank+'位　' : final&&!p.rank&&!p.out&&r!==17 ? (1+passed+ranked.filter(x=>score(x)>score(v)).length)+'位　':''
     return team+`<div class="person ${state.first===v.id?'current':''}" style="--pc:${v.color}">
       <div class="name"><b>${rank}${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
+        ${v.flavor?'<small class="flavor">'+esc(v.flavor)+'</small>':''}
         <small>${v.id===state.host?'司会兼任 ／ ':''}${playerStatus(v)}　${playerDetail(p)}</small>
       </div>
-      <small><b class="red">○ ${p.correct}</b>　<b class="blue">× ${p.wrong}</b></small>
+      <small><b class="red">○ ${p.correct}</b>　<span class="wrongEdit">
+        ${host()?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
+        <b class="blue">× ${p.wrong}</b>
+        ${host()?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="誤答を1回増やす">＋</button>':''}
+      </span></small>
       <div class="row">${host()?'<button data-delta="-1" data-id="'+v.id+'" aria-label="1点引く">−</button>':''}
         <span class="points">${p.score}</span>
         ${host()?'<button data-delta="1" data-id="'+v.id+'" aria-label="1点足す">＋</button>':''}
       </div></div>`
   }).join('') || '<p class="sub">招待URLを参加者に送ってください。</p>'
+  const waiting=all.filter(v=>v.player && !v.stats && v.online)
   const watching=all.filter(v=>!v.player && v.online && v.id!==state.host)
-  $('watchers').textContent='司会　'+(person(state.host)?.name || '交代待ち')+'　｜　観戦 '+watching.length+'人　'+watching.map(v=>v.name).join('、')
+  $('watchers').textContent='司会　'+(person(state.host)?.name || '交代待ち')+'　｜　観戦 '+watching.length+'人　'+watching.map(v=>v.name).join('、')+(waiting.length?'　｜　次の試合から参加　'+waiting.map(v=>v.name).join('、'):'')
 }
 function drawClock() {
-  if (!state) return
+  if (!state?.rules.timerEnabled) return
   const ms=state.left-(timerActive?performance.now()-baseTime:0)
   const s=Math.ceil(Math.max(0,ms)/1000)
   $('clock').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
@@ -381,24 +529,30 @@ function render() {
   const s=state, c=s.rules, open=s.phase==='open', first=person(s.first)
   document.title=s.title+' ｜ ボルクイ'
   $('roomName').textContent=s.title
-  $('roomCode').textContent='ルームID　'+s.room+'　／　'+(host()?'司会':self().player?'プレイヤー':'観戦')
+  const own=self()
+  const role=own.player?(own.stats?'プレイヤー':'次の試合から参加'):'観戦'
+  $('roomCode').textContent='ルームID　'+s.room+'　／　'+(host()?(own.player?'司会兼'+role:'司会'):role)
+  $('switchRole').textContent=own.player?'観戦に移る':'プレイヤーになる'
+  showReport()
   $('question').textContent=s.q?'第 '+s.q+' 問'+(c.limit?' / '+c.limit:''):'待機室'
+  if (!s.q && c.limit) $('question').textContent='待機室 ／ 限定'+c.limit+'問'
+  $('clock').hidden=$('toggleTime').hidden=$('rewind').hidden=!c.timerEnabled
   $('progress').hidden=!c.limit
   if (c.limit) { $('progress').max=c.limit; $('progress').value=s.q }
   $('info').textContent=([c.n+'○'+c.m+'×',c.n+'○'+c.m+'休'][c.r] || rules[c.r][0])+' ⓘ'
   drawClock()
   $('status').textContent=first?'解答権　／　'+(first.mode==='chat'?'チャット':'発声'):
-    s.phase==='finished'?'結果発表':open?'早押し':'司会の操作待ち'
+    s.phase==='finished'?(s.limitReached?'限定'+c.limit+'問終了 ／ 結果発表':'結果発表'):open?'早押し':'司会の操作待ち'
   $('answer').parentElement.classList.toggle('hot',!!first)
   $('answer').textContent=first?.name || (s.phase==='finished'?'試合終了':open?
-    (s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'リセット待ち')
-  const last=s.chat.findLast(x=>x.answer===s.q && x.sender===s.first && x.match===s.match)
+    (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'リセット待ち')
+  const last=s.chat.findLast(x=>x.version===s.version && x.answer===s.q && x.sender===s.first && x.match===s.match)
   $('response').textContent=first && last?last.text:!open && s.history.length?s.history[0].text:''
   $('queue').innerHTML=s.order.map((o,i)=>{
     const v=person(o.id)
     const status=o.miss?'MISS':o.wrong?'×':o.correct?'○':o.left?'切断':''
     return '<span class="'+(o.id===s.first?'lead':'')+'"><b>'+(i+1)+'位</b> '+esc(v.name)+'　'+
-      (i?'+'+Math.max(0,o.ms-s.order[0].ms)+' ms':'')+' '+status+'</span>'
+      (i?'+'+Math.max(0,o.ms-s.order[0].ms).toFixed(1)+' ms':'')+' '+status+'</span>'
   }).join('') || '<small>押した順番がここに表示されます。</small>'
   renderPush()
   $('manage').hidden=$('hostPanel').hidden=!host()
@@ -408,10 +562,16 @@ function render() {
     })
     $('toggleTime').textContent=s.running?'一時停止':'タイマー開始'
     $('toggleTime').disabled=$('rewind').disabled=s.phase==='finished'
+    for (const button of document.querySelectorAll('#hostPanel [data-shortcut]')) delete button.dataset.shortcut
+    for (const [action,code] of Object.entries(savedKeys())) {
+      if (action==='buzz' || !keyActions[action]) continue
+      const button=keyButton(action)
+      if (button && code) button.dataset.shortcut=keyLabel(code)
+    }
     $('targetWrap').hidden=c.r!==13 || !first
     if (!$('targetWrap').hidden) {
       const prev=$('target').value
-      $('target').innerHTML='<option value="">攻撃する相手を選択</option>'+s.members.filter(v=>v.player && v!==first && !v.stats.out && !v.stats.rank)
+      $('target').innerHTML='<option value="">攻撃する相手を選択</option>'+s.members.filter(v=>v.stats && v!==first && !v.stats.out && !v.stats.rank)
         .map(v=>'<option value="'+v.id+'">'+esc(v.name)+'</option>').join('')
       if ([...$('target').options].some(o=>o.value===prev)) $('target').value=prev
     }
@@ -422,7 +582,7 @@ function render() {
   const key=s.room+'-'+(s.chat.at(-1)?.id||0)
   if (lastChat!==key) {
     const feed=$('feed'), scroll=!lastChat || feed.scrollHeight-feed.scrollTop-feed.clientHeight<70
-    feed.innerHTML=s.chat.map(m=>'<p><i class="dot" style="--pc:'+m.color+'"></i><b>'+esc(m.name)+'</b>'+
+    feed.innerHTML=s.chat.map(m=>m.system?'<p class="systemLog"><b>ログ</b>'+esc(m.text)+'</p>':'<p><i class="dot" style="--pc:'+m.color+'"></i><b>'+esc(m.name)+'</b>'+
       (m.answer?'<mark>第'+m.answer+'問 解答</mark> ':'')+esc(m.text)+'</p>').join('') || '<small>全員にメッセージを送れます。</small>'
     if (scroll) feed.scrollTop=feed.scrollHeight
     lastChat=key
@@ -430,7 +590,7 @@ function render() {
 }
 $('roster').onclick = e => {
   const b=e.target.closest('[data-delta]')
-  if (b) command('adjust',{id:+b.dataset.id,delta:+b.dataset.delta})
+  if (b) command(b.hasAttribute('data-wrong')?'wrong':'adjust',{id:+b.dataset.id,delta:+b.dataset.delta})
 }
 document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
   const type=b.dataset.cmd
@@ -453,14 +613,14 @@ $('info').onclick=()=>{
   const c=state.rules
   modal('ルールと履歴','<h3>'+rules[c.r][0]+'</h3><p>'+rules[c.r][4]+'</p><p>'+
     ['n','m','l'].filter(k=>c[k]||k==='l'&&c.r===15).map(k=>k.toUpperCase()+' = '+c[k]).join('　')+
-    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><h3>履歴</h3>'+
+    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><h3>履歴</h3>'+
     state.history.map(h=>'<p>第'+h.q+'問　'+esc(h.text)+'</p>').join(''))
 }
 $('manage').onclick=()=>{
   modal('司会交代・手動勝ち抜け',state.members.filter(v=>v.player||v.id===1).map(v=>
     '<div class="bar"><b>'+esc(v.name)+'</b>'+
     (v.online && v.id!==me?'<button data-type="transfer" data-id="'+v.id+'">司会を渡す</button>':'')+
-    (v.player && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+'</div>').join(''))
+    (v.player && v.stats && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+'</div>').join(''))
   $('content').onclick=e=>{
     const b=e.target.closest('[data-type]')
     if (b && confirm(person(+b.dataset.id).name+' に「'+b.textContent+'」を適用しますか？')) {
@@ -468,4 +628,10 @@ $('manage').onclick=()=>{
     }
   }
 }
+
+
+
+
+
+
 

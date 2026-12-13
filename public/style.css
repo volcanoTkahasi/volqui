@@ -122,3 +122,26 @@ dialog::backdrop { background:#0d272c80 }
   .person { grid-template-columns:1fr auto }
   .person .name { grid-row:span 2 }
 }
+#previewSounds { flex-wrap:wrap; gap:5px }
+#previewSounds button { padding:7px 10px; font-size:13px }
+.name .flavor { color:#376764; font-weight:normal; line-height:1.5 }
+.roomTitle .row { flex-wrap:wrap }
+#visibilityNote { font-size:12px; margin:0 0 10px }
+#awayReport { padding:10px 14px; margin-bottom:12px; color:#784300; background:#fff1c9; border-radius:10px; font-weight:bold }
+.wrongEdit { display:inline-flex; align-items:center; gap:5px; white-space:nowrap }
+.person > small { display:flex; flex-direction:column; align-items:center; gap:4px }
+@media(max-width:540px){
+  .person { grid-template-columns:minmax(0,1fr) auto }
+  .person .name { grid-row:span 2 }
+  .person > .row { justify-content:center }
+}
+#bindings { min-width:0; margin:16px 0; padding:12px; border-radius:12px; border:1px solid #c8dfdb }
+#bindings legend { font-weight:bold; padding:0 6px }
+#keyRows strong { display:block; color:#176859; font-size:13px; margin-top:12px }
+.keyRow { display:grid; grid-template-columns:minmax(0,1fr) minmax(78px,32%) auto; gap:6px; align-items:center; margin:7px 0; font-size:14px }
+.keyRow button,#defaultKeys { font-size:13px; padding:7px 8px; overflow-wrap:anywhere }
+.keyRow [data-bind] { background:#edf7f5; color:#145b56 }
+.keyRow .binding[data-bind] { background:#176859; color:white }
+#hostPanel [data-shortcut]::after { content:attr(data-shortcut); display:block; font-size:12px; font-weight:normal; overflow-wrap:anywhere; margin-top:3px }
+#feed p.systemLog { font-size:13px; color:#466462; line-height:1.55; background:#f3f9f8; padding:7px 8px }
+#feed .systemLog b { color:#12695e; font-size:12px }

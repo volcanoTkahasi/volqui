@@ -1,0 +1,75 @@
+import express from 'express'
+import { createServer } from 'node:http'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Server } from 'socket.io'
+import { Arena } from './rooms.js'
+
+const web = fileURLToPath(new URL('./public/',import.meta.url))
+const channel = room => 'quiz:'+room.id
+
+export function createApp() {
+  const app = express()
+  app.disable('x-powered-by')
+  const server = createServer(app)
+  const io = new Server(server,{maxHttpBufferSize:32768, pingTimeout:15000})
+  const arena = new Arena()
+
+  app.get('/health',(_req,res) => res.send('ok'))
+  app.get('/room',(_req,res) => res.sendFile('index.html',{root:web}))
+  app.use(express.static(web,{maxAge:0}))
+
+  function broadcast(room,sound) {
+    io.to(channel(room)).emit('state',arena.snapshot(room),sound ?? null)
+  }
+  const clock = setInterval(() => {
+    for (const {room,sound} of arena.tick()) broadcast(room,sound)
+  },250)
+  clock.unref()
+  server.once('close',() => clearInterval(clock))
+
+  io.on('connection',socket => {
+    let from = 0, requests = 0
+    socket.on('command',(data,callback) => {
+      const ack = typeof callback === 'function' ? callback : () => {}
+      const now = Date.now()
+      if (now-from >= 1000) { from = now; requests = 0 }
+      if (++requests > 24) return ack({error:'操作が多すぎます。少し待ってください。'})
+      try {
+        if (!data || typeof data.type !== 'string') throw Error('操作を指定してください。')
+        if (['create','join','resume'].includes(data.type)) {
+          const {room,m} = arena.enter(socket.id,data,now)
+          socket.join(channel(room))
+          ack({room:room.id,me:m.id,token:m.token})
+          broadcast(room)
+          return
+        }
+        if (data.type === 'leave') {
+          const room = arena.leave(socket.id,now,true)
+          if (room) { socket.leave(channel(room)); broadcast(room) }
+          ack({ok:true})
+          return
+        }
+        const current = arena.connections.get(socket.id)?.room
+        if (current?.game.expire(now)) broadcast(current,'end')
+        // 押下判定の前に非同期の処理を挟まない。受信順のまま配列に追加する。
+        const {room,sound} = arena.act(socket.id,data,now)
+        broadcast(room,sound)
+        ack({ok:true})
+      } catch (err) {
+        ack({error:err.message || '操作できませんでした。'})
+      }
+    })
+    socket.on('disconnect',() => {
+      const room = arena.leave(socket.id)
+      if (room) broadcast(room)
+    })
+  })
+  return {server,io,arena}
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.env.PORT || 3000)
+  const {server} = createApp()
+  server.listen(port,'0.0.0.0',() => console.log('ボルクイ起動  http://localhost:'+port))
+}
+

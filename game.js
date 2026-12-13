@@ -1,0 +1,237 @@
+import { rules } from './public/rules.js'
+
+export function check(ok, message) {
+  if (!ok) throw Error(message)
+}
+function number(v, min, max, label) {
+  const n = Number(v)
+  check(Number.isInteger(n) && n >= min && n <= max, label + 'は' + min + '～' + max + 'の整数です。')
+  return n
+}
+export function config(raw = {}) {
+  const r = number(raw.r ?? 0, 0, rules.length - 1, 'ルール')
+  const [, n, m, l] = rules[r]
+  const c = {
+    r,
+    n: n ? number(raw.n ?? n, 1, r === 7 ? 100 : 9999, 'N') : 0,
+    m: m ? number(raw.m ?? m, 1, 9999, 'M') : 0,
+    l: l ? number(raw.l ?? l, r === 15 ? 0 : 1, r === 15 ? 100 : 9999, 'L') : 0,
+    w: r === 12 ? 1 : number(raw.w ?? 1, 1, 60, '勝ち抜け人数'),
+    limit: number(raw.limit ?? 0, 0, 9999, '限定問題数'),
+    seconds: number(raw.seconds ?? 180, 1, 86400, 'タイマー'),
+    bonus: [0,1,2,4,5,6,15].includes(r) ? number(raw.bonus ?? 0, 0, 2, '連答') : 0,
+    single: raw.single === true
+  }
+  if (r === 7 && raw.table != null) {
+    check(Array.isArray(raw.table) && raw.table.length === c.n, 'Swedishの表を確認してください。')
+    c.table = raw.table.map(x => number(x, 0, 9999, '誤答ペナルティ'))
+  }
+  return c
+}
+const alive = p => p && !p.rank && !p.out
+const random = (a,b) => a + Math.floor(Math.random() * (b-a+1))
+
+export class Game {
+  constructor(settings) {
+    this.c = config(settings)
+    this.players = []
+    this.q = 0
+    this.version = 0
+    this.phase = 'waiting'
+    this.order = []
+    this.winners = []
+    this.history = []
+    this.deadline = 0
+    this.left = this.c.seconds * 1000
+  }
+  byId(id) { return this.players.find(p => p.id === id) }
+  add(id) {
+    const {r,n} = this.c
+    const start = r === 8 ? 10 : r === 17 ? 1 : [12,13].includes(r) ? n : 0
+    const p = {id, team:Math.floor(this.players.length/5), score:start, correct:0,
+      wrong:0, x:0, until:0, combo:0, sets:0, leg:1, part:0, offset:0}
+    this.players.push(p)
+    this.roll(p)
+  }
+  roll(p) {
+    const {r,l} = this.c
+    if (r === 14) { p.plus = random(1,l); p.minus = random(1,l) }
+    if (r === 15) p.odds = random(l,100)
+  }
+  team(p) { return this.players.filter(x => x.team === p.team) }
+  total(p) { return this.team(p).reduce((v,x) => v*x.score,1) }
+  log(text) {
+    this.history.unshift({q:this.q, text})
+    if (this.history.length > 50) this.history.pop()
+  }
+  remaining(now) { return this.deadline ? Math.max(0, this.deadline-now) : this.left }
+  pause(now) { this.left = this.remaining(now); this.deadline = 0 }
+  expire(now) {
+    if (!this.deadline || now < this.deadline) return false
+    this.pause(now)
+    if (this.c.r === 3) this.phase = 'finished'
+    this.log('時間終了')
+    return true
+  }
+  timer(action, now) {
+    check(this.phase !== 'finished', '試合は終了しています。')
+    if (action === 'start') {
+      if (!this.deadline) this.deadline = now + (this.left || this.c.seconds*1000)
+    } else if (action === 'pause') this.pause(now)
+    else if (action === 'reset') { this.deadline = 0; this.left = this.c.seconds*1000 }
+    else throw Error('タイマー操作が不正です。')
+  }
+  reset(now) {
+    check(this.phase !== 'finished', '新しい試合を開始してください。')
+    const {r,w} = this.c
+    if (!this.q) {
+      const size = this.players.length
+      check(size > 0, 'プレイヤーの参加を待ってください。')
+      if (r === 17) check(size >= 10 && size % 5 === 0, 'AQLは入室順に5人ずつ、2チーム以上必要です。')
+      if ([12,13].includes(r)) check(size > w, 'ライフ制は勝ち抜け人数より多い参加者が必要です。')
+      if (r !== 3) check(w <= (r === 17 ? size/5 : size), '勝ち抜け人数を調整してください。')
+    }
+    if (this.phase === 'open') {
+      // 同じ問題の再受付では、誤答済み・抽選失敗の人は復帰させない。
+      this.order = this.order.filter(x => x.wrong || x.miss)
+    } else {
+      this.q++
+      this.order = []
+      for (const p of this.players) this.roll(p)
+    }
+    if (this.phase !== 'open') this.openedAt = now
+    this.phase = 'open'
+    this.version++
+    if (r === 3 && !this.deadline) this.timer('start',now)
+  }
+  eligible(p) {
+    return !!(alive(p) && !p.lock && !p.bench && p.until < this.q)
+  }
+  can(id) {
+    return this.phase === 'open' && (this.c.r !== 3 || !!this.deadline)
+      && this.eligible(this.byId(id)) && !this.order.some(x => x.id === id)
+  }
+  buzz(id, version, now) {
+    check(version === this.version && this.can(id), '今は押せません。')
+    const p = this.byId(id)
+    const miss = this.c.r === 15 && random(1,100) > p.odds
+    this.order.push({id, ms:Math.max(0, now-this.openedAt), miss})
+  }
+  queue() {
+    return this.order.filter(x => !x.wrong && !x.miss && !x.left && this.eligible(this.byId(x.id)))
+  }
+  get first() { return this.phase === 'open' ? this.queue()[0]?.id ?? null : null }
+  disconnect(id) {
+    const row = this.order.find(x => x.id === id)
+    if (row && this.phase === 'open' && !row.wrong && !row.miss) row.left = true
+  }
+  win(p) {
+    if (!alive(p)) return
+    this.winners.push(p.id)
+    for (const v of this.c.r === 17 ? this.team(p) : [p]) v.rank = this.winners.length
+  }
+  finish(now) {
+    const {r,w} = this.c
+    const remaining = this.players.filter(alive)
+    if ([12,13].includes(r) && remaining.length <= w) for (const p of remaining) this.win(p)
+    if (this.winners.length >= w || !this.players.some(alive)) {
+      this.phase = 'finished'
+      this.pause(now)
+    }
+  }
+  close(now) {
+    this.phase = this.c.limit && this.q >= this.c.limit ? 'finished' : 'closed'
+    if (this.phase === 'finished') this.pause(now)
+    this.finish(now)
+  }
+  award(p, other, target) {
+    const {r,n,m,bonus} = this.c
+    if (r === 13) check(alive(target) && target !== p, '攻撃する相手を選んでください。')
+    p.correct++
+    for (const v of this.players) if (v !== p) v.combo = 0
+    p.combo++
+    let gain = 1
+    if (bonus && p.combo > 1) { gain++; if (bonus === 1) p.combo = 0 }
+    switch (r) {
+      case 8: p.score += 10; break
+      case 9: p.score = p.correct*(n-p.wrong)+p.offset; break
+      case 10: p.score += p.combo; break
+      case 12:
+      case 13:
+        for (const v of this.players) {
+          if (alive(v) && v !== p && (r === 12 || target === v)) v.score -= m
+        }
+        break
+      case 14: p.score += p.plus; break
+      case 16: p.score += other ? 1 : 2; if (other) other.score++; break
+      case 18:
+        p.score++
+        if (++p.part >= (p.leg <= 3 ? 1 : 2)) { p.leg++; p.part = 0 }
+        break
+      default: p.score += gain
+    }
+  }
+  penalty(p, other) {
+    const {r,n,m,l,table} = this.c
+    p.wrong++
+    p.combo = 0
+    const sw = table?.[p.correct] ?? Math.floor((1+Math.sqrt(1+8*p.correct))/2)
+    p.x += r === 7 ? sw : r === 14 ? p.minus : 1
+    switch (r) {
+      case 1: p.until = this.q+m; break
+      case 2: case 3: p.score--; break
+      case 4: case 10: p.until = this.q+p.wrong; break
+      case 5: p.score = 0; break
+      case 6: p.score -= p.wrong; break
+      case 8: p.score = Math.floor(p.score/p.wrong); break
+      case 9: p.score = p.correct*(n-p.wrong)+p.offset; break
+      case 11: if (p.x >= m) p.bench = true; break
+      case 12: case 13: p.score -= l; break
+      case 16:
+        p.score = Math.max(0,p.score-(other ? 1 : 2))
+        if (other) other.score = Math.max(0,other.score-2)
+        break
+      case 17:
+        p.score = 1
+        if (p.x >= 2) p.lock = true
+        for (const v of this.players) {
+          if (v.team !== p.team && v.lock) { v.lock = false; v.x = 0 }
+        }
+        break
+      case 18:
+        if (p.leg <= 5) p.out = p.wrong >= 4
+        else p.until = this.q + this.players.filter(alive).length
+        break
+    }
+  }
+  judge(ok, targetId, now) {
+    const {r,n,m} = this.c
+    const p = this.byId(this.first)
+    check(p, '解答者がいません。')
+    const other = this.byId(this.queue()[1]?.id)
+    const row = this.order.find(v => v.id === p.id)
+    if (ok) { this.award(p,other,this.byId(targetId)); row.correct = true }
+    else { this.penalty(p,other); row.wrong = true }
+    for (const v of this.players.filter(alive)) {
+      if (([0,5,7,14,15].includes(r) && v.x >= m) || (r === 6 && v.score <= -m)
+          || ([8,12,13].includes(r) && v.score < 1)) v.out = true
+      if ([12,13].includes(r)) v.score = Math.max(0,v.score)
+      if (r === 17 ? this.total(v) >= n : r === 18 ? v.leg > 10 :
+          ![3,11,12,13].includes(r) && v.score >= (r === 9 ? n*n : n)) this.win(v)
+    }
+    const endSet = r === 11 && (p.score >= n || !this.players.some(v => alive(v) && !v.bench))
+    if (endSet) {
+      if (p.score >= n && ++p.sets === 3) this.win(p)
+      for (const v of this.players) { v.score = v.x = v.combo = 0; v.bench = false }
+    }
+    if (ok || this.c.single || endSet) this.close(now)
+    else this.finish(now)
+  }
+  adjust(id, delta) {
+    const p = this.byId(id)
+    check(p && (delta === 1 || delta === -1), '得点を変更できません。')
+    p.score += delta
+    p.offset += delta
+  }
+}
+

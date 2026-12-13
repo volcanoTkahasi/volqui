@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087763">
+  <title>ボルクイ ｜ オンライン早押しクイズ</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><nav>
+  <div class="logo"><svg width="30" height="36" viewBox="0 0 36 44" aria-hidden="true"><path d="M17 3H34L22 18H33L5 42L13 24H2Z" fill="#00aa87" stroke="#007967" stroke-width="2" stroke-linejoin="round"/></svg>ボルクイ</div>
+  <div class="row"><small id="connection" role="status">接続中…</small><button id="personal">個人設定</button></div>
+</nav></header>
+<main>
+  <div id="notice" role="alert" hidden></div>
+  <section class="box home" id="home">
+    <div class="art">
+      <svg viewBox="0 0 340 245" aria-hidden="true">
+<defs><linearGradient id="edge"><stop stop-color="#1a4351"/><stop offset=".45" stop-color="#34616a"/><stop offset=".6" stop-color="#254854"/><stop offset="1" stop-color="#0f2636"/></linearGradient><linearGradient id="cap" x2=".2" y2="1"><stop stop-color="#ff8981"/><stop offset="1" stop-color="#ff423f"/></linearGradient></defs>
+<ellipse cx="176" cy="205" rx="128" ry="27" fill="#aedfcc"/>
+<g stroke="#15383f" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+<path fill="url(#edge)" d="M49 143v28c0 73 242 73 242 0v-28Z"/><ellipse cx="170" cy="143" rx="121" ry="54" fill="#fffefa"/>
+<ellipse cx="170" cy="141" rx="99" ry="43" fill="#18313a"/><path d="M79 136v-23c0-85 182-85 182 0v23c0 53-182 53-182 0Z" fill="#c42632"/>
+<path d="M79 115c0-90 182-90 182 0 0 53-182 53-182 0" fill="url(#cap)"/>
+<path d="M108 100q8-17 34-22" stroke="#fff6e3" stroke-width="10" fill="none"/><path d="M160 75h3" stroke="white" stroke-width="9"/>
+<path d="M82 60 53 30M113 41l-9-24m-36 63-32-9M266 63l29-21m-19 43 33-3M235 43l10-26" stroke="#007c66" stroke-width="7"/>
+<path fill="#ffce42" stroke-width="3" d="m34 113 6 14 13 5-13 6-6 15-5-15-14-6 14-5zM295 166l6 14 14 5-14 6-6 15-5-15-14-6 14-5Z"/>
+<path d="M82 181v10m12-6v10m12-6v10" stroke="#79a2a5" stroke-width="4"/></g></svg>
+      <h1>オンライン早押しクイズ</h1><p>ルームを作って、みんなで早押し。</p>
+    </div>
+    <div class="entry">
+      <div id="top">
+        <h2>クイズを始める</h2>
+        <button id="make" class="green full">＋　ルームを作る</button>
+        <button id="enter" class="full">ルームに入る　→</button>
+      </div>
+      <form id="entryForm" hidden>
+        <div class="bar"><h2 id="entryTitle">ルームを作る</h2><button type="button" id="back">戻る</button></div>
+        <label id="titleField">ルーム名<input id="title" placeholder="例　放課後クイズ会"></label>
+        <label>ルームID<input id="roomId" autocomplete="off" autocapitalize="off"></label>
+        <small id="hint">日本語・英数字・_・- が使えます。空欄で自動発行。</small>
+        <label>ニックネーム（40文字以内）<input required id="nickname" autocomplete="nickname"></label>
+        <label>パスワード（任意）<input id="password" type="password" autocomplete="off" placeholder="設定しない場合は空欄"></label>
+        <div id="role" class="row">
+          <label><input type="radio" name="role" value="play" checked> 参加</label>
+          <label><input type="radio" name="role" value="watch"> 観戦</label>
+        </div>
+        <div id="ruleFields"></div>
+        <button id="submit" class="green full">作成して司会になる</button>
+      </form>
+    </div>
+  </section>
+  <section id="game" hidden>
+    <div class="bar roomTitle">
+      <div><h1 id="roomName"></h1><small id="roomCode"></small></div>
+      <div class="row"><button id="invite">招待URLをコピー</button><button id="leave">退出</button></div>
+    </div>
+    <div class="layout">
+      <div class="box stage">
+        <div class="bar">
+          <strong id="question"></strong>
+          <button id="info" class="tag"></button>
+          <strong id="clock">03:00</strong>
+        </div>
+        <progress id="progress" hidden></progress>
+        <div class="answer" aria-live="polite"><small id="status"></small><h2 id="answer"></h2><div id="response"></div></div>
+        <button id="push"><b>PUSH !</b><span id="pushHint"></span></button>
+        <div id="hostPanel" hidden>
+          <div id="targetWrap" hidden><label>攻撃相手<select id="target"></select></label></div>
+          <div class="controls">
+            <button data-cmd="yes" class="red">○ 正解</button>
+            <button data-cmd="no" class="blue">× 誤答</button>
+            <button data-cmd="skip">スルー</button>
+            <button data-cmd="reset" class="green">リセット</button>
+          </div>
+          <div class="row tools">
+            <button id="toggleTime">タイマー開始</button>
+            <button id="rewind">時間を戻す</button>
+            <button id="newGame">試合設定</button>
+          </div>
+        </div>
+        <div class="queue" id="queue"></div>
+      </div>
+      <div class="box chat">
+        <h2>チャット</h2>
+        <div id="feed" role="log"></div>
+        <form id="chatForm" class="row">
+          <input required id="message" aria-label="チャット" autocomplete="off" placeholder="メッセージ">
+          <button class="green">送信</button>
+        </form>
+      </div>
+      <section class="box players">
+        <div class="bar"><h2 id="rosterTitle">参加者</h2><button id="manage">司会交代・勝ち抜け</button></div>
+        <div id="roster"></div><p id="watchers"></p>
+      </section>
+    </div>
+  </section>
+</main>
+<dialog id="dialog">
+  <div class="bar"><h2 id="dialogTitle"></h2><button id="close" aria-label="閉じる">×</button></div>
+  <p id="dialogError" role="alert"></p>
+  <div id="content"></div>
+</dialog>
+<noscript>JavaScriptを有効にしてください。</noscript>
+</body>
+</html>

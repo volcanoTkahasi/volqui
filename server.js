@@ -31,8 +31,8 @@ export function createApp() {
   function reportVisibility(room) {
     const sid=room.members.find(v=>v.id===room.host)?.sid
     if (sid) io.to(sid).emit('visibilityReport',room.members
-      .filter(v=>v.hiddenCount)
-      .map(v=>({id:v.id,hidden:!!v.hidden,count:v.hiddenCount})))
+      .filter(v=>v.player && v.sid && v.hidden)
+      .map(v=>({id:v.id,hidden:true})))
   }
   function broadcast(room,sound) {
     if (pending.has(room)) {
@@ -88,7 +88,7 @@ export function createApp() {
         if (data.type==='buzz') queueBuzz(room)
         else if (data.type==='chat') io.to(channel(room)).emit('chatLine',room.messages.at(-1))
         else if (['submitBoard','reveal','mark'].includes(data.type)) {
-          io.to(channel(room)).emit('boardState',room.game.boardView())
+          io.to(channel(room)).emit('boardState',room.game.boardView(),data.type==='mark'?data.mark:null)
         } else broadcast(room,sound)
         ack({ok:true})
       } catch (err) {

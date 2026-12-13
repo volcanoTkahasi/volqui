@@ -105,6 +105,7 @@ export class Game {
     }
     if (this.phase !== 'open') this.openedAt = now
     this.phase = 'open'
+    this.previousOrder=null
     this.version++
     this.board=this.c.r===19 || board ? {locked:false,answers:new Map()} : null
     if (r === 3 && !this.deadline) this.timer('start',now)
@@ -155,6 +156,7 @@ export class Game {
     check(version === this.version && this.can(id), '今は押せません。')
     const p = this.byId(id)
     const miss = this.c.r === 15 && random(1,100) > p.odds
+    this.previousOrder=null
     this.order.push({id, ms:Math.max(0, now-this.openedAt), miss})
   }
   queue() {

@@ -44,15 +44,22 @@ $('close').onclick = () => $('dialog').close()
 $('dialog').onclose = () => { listening = false; $('content').replaceChildren() }
 
 const clips=new Map()
-const effects={buzz:'早押し',yes:'正解',no:'誤答',skip:'スルー',end:'時間終了'}
+const files={
+  yes:'correct1.mp3',
+  no:'OtoLogic_Quiz-Buzzer02-1(Mid).mp3',
+  buzz:'OtoLogic_Quiz-Button02-2(High).mp3',
+  answer:'bigsoundbank_woodblock_A.mp3',skip:'skip.wav',end:'end.wav'
+}
+const audioData=new Map(Object.entries(files).map(([key,name])=>[key,
+  fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
+]))
+const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット解答',skip:'スルー',end:'時間終了'}
 function audio() {
   try {
     if (!soundContext) {
       soundContext=new AudioContext()
       for (const key of Object.keys(effects)) {
-        fetch('/se/'+key+'.wav').then(res=>res.arrayBuffer())
-          .then(data=>soundContext.decodeAudioData(data))
-          .then(buffer=>clips.set(key,buffer)).catch(()=>{})
+        clips.set(key,audioData.get(key).then(data=>data && soundContext.decodeAudioData(data)).catch(()=>null))
       }
     }
     if (soundContext.state !== 'running') soundContext.resume().catch(()=>{})
@@ -60,12 +67,13 @@ function audio() {
 }
 document.addEventListener('pointerdown',audio)
 document.addEventListener('keydown',audio)
-function tone(type,volume = pref.volume) {
+async function tone(type,volume = pref.volume) {
   const ctx = soundContext
   if (!ctx || !volume || !type) return
-  if (clips.has(type)) {
+  const buffer=await clips.get(type)
+  if (buffer) {
     const source=ctx.createBufferSource(), gain=ctx.createGain()
-    source.buffer=clips.get(type)
+    source.buffer=buffer
     gain.gain.value=volume/100
     source.connect(gain).connect(ctx.destination)
     source.start()
@@ -255,15 +263,15 @@ function cardStatus(v) {
   if (!v.online) return '<span class="signal offline">切断中</span>'
   const report=host() && v.player && v.id!==me && visibilityReport.find(row=>row.id===v.id)
   if (!report) return ''
-  return '<span class="signal '+(report.hidden?'away':'back')+'">'+(report.hidden?'画面非表示':'復帰済み')+' · '+report.count+'回</span>'
+  return '<span class="signal away">画面非表示</span>'
 }
 function showReport() {
-  const rows=visibilityReport.filter(row=>person(row.id)?.player && row.id!==me)
+  const rows=visibilityReport.filter(row=>person(row.id)?.player && person(row.id)?.online && row.id!==me)
   const box=$('awayReport')
   box.hidden=!host() || !rows.length
   box.textContent=box.hidden?'':'画面の非表示　'+rows.map(row=>{
     const v=person(row.id)
-    return v.name+'（'+(!v.online?'切断中':row.hidden?'非表示中':'復帰済み')+'・'+row.count+'回）'
+    return v.name+'（非表示中）'
   }).join('、')
 }
 if (socket) {
@@ -274,6 +282,8 @@ if (socket) {
   })
   socket.on('connect',()=>resume())
   socket.on('disconnect',()=>{
+    visibilityReport=[]
+    if (host()) {showReport();renderRoster()}
     $('connection').textContent = '再接続中…'
     busy=false; $('submit').disabled=false
     clearQueued()
@@ -285,12 +295,14 @@ if (socket) {
     const lines=state.chat
     if (lines.filter(x=>!x.system).length>=60) lines.splice(lines.findIndex(x=>!x.system),1)
     lines.push(line)
+    if (line.answer && line.sender!==me) tone('answer')
     renderChat(state)
     renderResponse(state)
   })
-  socket.on('boardState',board=>{
+  socket.on('boardState',(board,sound)=>{
     if (!state?.board) return
     state.board=board
+    if (sound) tone(sound)
     drawBoard()
   })
   socket.on('state',(next,sound)=>{
@@ -564,7 +576,7 @@ $('cards').onclick=e=>{
 }
 $('commit').onclick=()=>command('commit')
 function renderRoster() {
-  const all=state.members,players=all.filter(v=>v.stats),r=state.rules.r
+  const all=state.members,players=all.filter(v=>v.stats && (v.id!==state.host || state.phase==='finished')),r=state.rules.r
   const score=v=>r===17?v.total:r===11?v.stats.sets*10000+v.stats.score:v.stats.score
   const final=state.phase==='finished'
   const ranked=players.filter(v=>!v.stats.out && !v.stats.rank)
@@ -573,6 +585,13 @@ function renderRoster() {
   const passed = players.filter(v=>v.stats.rank).length
   $('rosterTitle').textContent=(final?'試合結果':'参加者')+'　'+players.filter(v=>v.player && v.online).length+'人接続中'
   const editable=host() && !(state.board && state.phase==='open')
+  const previous=!state.order.length && state.previousOrder?.length
+  const order=previous?state.previousOrder:state.order
+  const times=new Map(order.map((row,i)=>{
+    const seconds=(Math.max(0,row.ms-order[0].ms)/1000).toFixed(4)
+    const label=(previous?'前問 ':'')+(i+1)+'位　'+(i?'+':'')+seconds+'秒'
+    return [row.id,'<span class="buzzTime'+(previous?' previous':'')+'">'+label+'</span>']
+  }))
   const cards=players.map(v=>{
     const p=v.stats
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
@@ -580,8 +599,9 @@ function renderRoster() {
     const rank=v.limitRank && r!==17 ? v.limitRank+'位　' : final&&!p.rank&&!p.out&&r!==17 ? (1+passed+ranked.filter(x=>score(x)>score(v)).length)+'位　':''
     return team+`<div class="person ${state.first===v.id?'current':''}" style="--pc:${v.color}">
       <div class="name">${cardStatus(v)}<b>${rank}${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
+        ${times.get(v.id)||''}
         ${v.flavor?'<small class="flavor">'+esc(v.flavor)+'</small>':''}
-        <small>${v.id===state.host?'司会兼任 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
+        <small>${v.id===state.host?'司会 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
       </div>
       <small><span class="wrongEdit">
         ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
@@ -620,7 +640,8 @@ function render() {
   $('roomName').textContent=s.title
   const own=self()
   const role=own.player?(own.stats?'プレイヤー':'次の試合から参加'):'観戦'
-  $('roomCode').textContent='ルームID　'+s.room+'　／　'+(host()?(own.player?'司会兼'+role:'司会'):role)
+  $('roomCode').textContent='ルームID　'+s.room+'　／　'+(host()?'司会':role)
+  $('switchRole').hidden=host()
   $('switchRole').textContent=own.player?'観戦に移る':'プレイヤーになる'
   showReport()
   $('question').textContent=s.q?'第 '+s.q+' 問'+(c.limit?' / '+c.limit:''):'待機室'
@@ -734,7 +755,7 @@ $('info').onclick=()=>{
   const c=state.rules
   modal('ルールと履歴','<h3>'+rules[c.r][0]+'</h3><p>'+rules[c.r][4]+'</p><p>'+
     ['n','m','l'].filter(k=>c[k]||k==='l'&&c.r===15).map(k=>k.toUpperCase()+' = '+c[k]).join('　')+
-    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><h3>履歴</h3>'+
+    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><p><small>早押し・誤答の効果音　<a href="https://otologic.jp/" target="_blank" rel="noopener">OtoLogic</a></small></p><h3>履歴</h3>'+
     state.history.map(h=>'<p>第'+h.q+'問　'+esc(h.text)+'</p>').join(''))
 }
 $('manage').onclick=()=>{
@@ -749,6 +770,7 @@ $('manage').onclick=()=>{
     }
   }
 }
+
 
 
 

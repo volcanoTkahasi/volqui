@@ -59,6 +59,7 @@ function elect(r,now) {
   const available=r.members.filter(v=>v.sid && v.player)
   const m=r.game.players.map(p=>available.find(v=>v.id===p.id)).find(Boolean) || available[0]
   if (!m) return false
+  switchRole(r,m,false)
   r.host = m.id
   announce(r,m.name+'さんが司会を自動で引き継ぎました')
   r.game.log(m.name+' が司会を引き継ぎました')
@@ -101,7 +102,7 @@ export class Arena {
       if (m) {
         check(!m.sid,'この名前は入室中です。')
         check(m.id !== 1,'作成者の名前は予約されています。作成時のタブで再接続してください。')
-        check(m.player === player,'前回と同じ参加区分を選択してください。別の区分には別名が必要です。')
+        check(m.player === player || (room.lastHost===m.id && !m.player && room.host==null),'前回と同じ参加区分を選択してください。別の区分には別名が必要です。')
         Object.assign(m,info)
       } else {
         check(room.members.length < 100,'ルームが満員です。')
@@ -119,7 +120,7 @@ export class Arena {
     const returning=!!m.joined
     m.joined=true
     m.sid = sid
-    if (making || (room.host == null && (room.lastHost === m.id || m.id === 1))) room.host = m.id
+    if (making || (room.host == null && (room.lastHost === m.id || m.id === 1))) { switchRole(room,m,false); room.host = m.id }
     if (making) announce(room,m.name+'さんが司会としてルームを作成しました')
     else if (room.host===m.id) announce(room,m.name+'さんが司会に復帰しました')
     else announce(room,m.name+'さんが'+(m.player?'プレイヤー':'観戦者')+'として'+(returning?'復帰':'入室')+'しました')
@@ -168,6 +169,7 @@ export class Arena {
     const target = r.members.find(v => v.id === d.id)
     let sound
     if (d.type==='role') {
+      check(m.id!==r.host,'プレイヤーになるには先に司会を交代してください。')
       check(d.match===r.match && typeof d.player==='boolean','参加区分を確認してください。')
       if (m.player!==d.player) {
         switchRole(r,m,d.player)
@@ -200,6 +202,8 @@ export class Arena {
       if (g.board && g.phase==='open') check(!['win','wrong','adjust','skip'].includes(d.type),'ボードの判定を先に確定してください。')
       if (d.type === 'transfer') {
         check(target?.sid && target !== m && (target.player || target.id === 1),'オンラインのプレイヤーか作成者を選んでください。')
+        if (!target.player) check(r.members.filter(v=>v.player).length<60,'プレイヤーは60人までです。')
+        switchRole(r,target,false)
         switchRole(r,m,true)
         r.host = target.id
         announce(r,m.name+'さんから'+target.name+'さんに司会が交代しました')
@@ -209,7 +213,6 @@ export class Arena {
         r.members = r.members.filter(v => v.sid || v.id === 1)
         for (const v of r.members) {
           delete v.saved
-          v.hiddenCount=v.hidden?1:0
           if (v.player) next.add(v.id)
         }
         r.game = next
@@ -259,7 +262,9 @@ export class Arena {
             announce(r,'第'+g.q+'問　'+name+'さん　'+(d.type==='yes'?'○ 正解':'× 誤答'))
             if (d.type==='yes' && g.phase==='closed') {
               const paused = g.c.r===3 && !g.deadline
+              const previousOrder=g.order
               g.reset(now)
+              g.previousOrder=previousOrder
               if (paused) g.pause(now)
               r.roundKey = ticket()
             }
@@ -277,7 +282,6 @@ export class Arena {
     const {room,m}=entry
     if (!m.player || !room.game.byId(m.id) || !!m.hidden===hidden) return
     m.hidden=hidden
-    if (hidden) m.hiddenCount=(m.hiddenCount||0)+1
     return room
   }
   snapshot(r, now = Date.now()) {
@@ -288,7 +292,7 @@ export class Arena {
       return {id,name,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
         limitRank:ranks.get(id),stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
     })
-    return {board:g.boardView(),room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
+    return {previousOrder:g.previousOrder,board:g.boardView(),room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
       roundKey:g.phase==='open'?r.roundKey:null,limitReached:!!g.limitReached,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
       history:g.history,left:g.remaining(now),running:!!g.deadline}
   }

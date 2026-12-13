@@ -103,3 +103,8 @@ body:has(#game:not([hidden])) #notice {position:fixed;top:58px;left:50%;transfor
    #roster:not(:has(.team)) .person {width:min(354px,calc((100cqw - 40px)/3))}
  }
 }
+#roster .name .flavor {font-size:17px;font-weight:600;color:#254e50;line-height:1.45;margin:5px 0}
+@media(max-width:540px){#roster .name .flavor {font-size:16px}}
+.buzzTime {display:table;background:#e5f5f1;color:#00634f;border-radius:5px;padding:3px 6px;margin:5px 0;font-size:14px;line-height:1.45;font-weight:700;font-variant-numeric:tabular-nums}
+.buzzTime.previous {color:#465662;background:#edf0f3;font-size:13px}
+.current .buzzTime {background:#164e46;color:white}

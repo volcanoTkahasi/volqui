@@ -44,32 +44,42 @@ $('close').onclick = () => $('dialog').close()
 $('dialog').onclose = () => { listening = false; $('content').replaceChildren() }
 
 const clips=new Map()
-const files={
-  yes:'correct1.mp3',
-  no:'OtoLogic_Quiz-Buzzer02-1(Mid).mp3',
-  buzz:'OtoLogic_Quiz-Button02-2(High).mp3',
-  answer:'bigsoundbank_woodblock_A.mp3',skip:'skip.wav',end:'end.wav'
-}
+const files={yes:'yes.wav',no:'no.wav',buzz:'buzz.wav',answer:'chat.wav',skip:'skip.wav',end:'end.wav'}
 const audioData=new Map(Object.entries(files).map(([key,name])=>[key,
   fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
 ]))
 const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',skip:'スルー',end:'時間終了'}
-function audio() {
-  try {
-    if (!soundContext) {
-      soundContext=new AudioContext()
-      for (const key of Object.keys(effects)) {
-        clips.set(key,audioData.get(key).then(data=>data && soundContext.decodeAudioData(data)).catch(()=>null))
-      }
-    }
-    if (soundContext.state !== 'running') soundContext.resume().catch(()=>{})
-  } catch {}
+function showAudioStatus() {
+  $('enableSound').hidden=!pref.volume || soundContext?.state==='running'
 }
-document.addEventListener('pointerdown',audio)
-document.addEventListener('keydown',audio)
+function audio() {
+  if (!soundContext || soundContext.state==='closed') {
+    try {
+      soundContext=new (window.AudioContext || window.webkitAudioContext)()
+    } catch {
+      $('enableSound').hidden=false
+      return
+    }
+    const ctx=soundContext
+    ctx.onstatechange=showAudioStatus
+    for (const [key,data] of audioData) {
+      clips.set(key,data.then(bytes=>bytes && ctx.decodeAudioData(bytes.slice(0))).catch(()=>null))
+    }
+  }
+  if (soundContext.state!=='running') soundContext.resume().catch(showAudioStatus)
+  showAudioStatus()
+}
+// タッチ操作では指を離した時点で音声の再生が許可される。
+for (const event of ['pointerup','keydown','click']) {
+  document.addEventListener(event,audio,true)
+}
 async function tone(type,volume = pref.volume) {
+  if (!volume || !type) return
   const ctx = soundContext
-  if (!ctx || !volume || !type) return
+  if (!ctx || ctx.state!=='running') {
+    showAudioStatus()
+    return
+  }
   const buffer=await clips.get(type)
   if (buffer) {
     const source=ctx.createBufferSource(), gain=ctx.createGain()
@@ -196,6 +206,7 @@ $('back').onclick = () => {
   notify('')
 }
 function joined(res) {
+  if (pref.volume) audio()
   me = res.me
   store('sessionStorage',storageKey(res.room),res.token)
   history.replaceState(null,'',url(res.room))
@@ -431,6 +442,7 @@ $('personal').onclick = () => {
     const local = {key:buzz,shortcuts,volume:+$('volume').value,delay:+$('delay').value}
     function apply() {
       Object.assign(pref,data,local); save()
+      showAudioStatus()
       $('nickname').value=data.name
       $('dialog').close()
       if (state) render()
@@ -583,7 +595,9 @@ function renderRoster() {
   const editable=host() && !(state.board && state.phase==='open')
   const previous=!state.order.length && state.previousOrder?.length
   const order=previous?state.previousOrder:state.order
+  const pressed=new Set()
   const times=new Map(order.map((row,i)=>{
+    if (!previous && state.phase==='open' && !row.wrong && !row.left && !row.miss) pressed.add(row.id)
     const seconds=(Math.max(0,row.ms-order[0].ms)/1000).toFixed(4)
     const label=(previous?'前問 ':'')+(i+1)+'位　'+(i?'+':'')+seconds+'秒'
     return [row.id,'<span class="buzzTime'+(previous?' previous':'')+'">'+label+'</span>']
@@ -593,7 +607,8 @@ function renderRoster() {
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
       '<div class="team">'+(v.limitRank?v.limitRank+'位　':'')+'チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
     const rank=v.limitRank && r!==17 ? v.limitRank+'位　' : final&&!p.rank&&!p.out&&r!==17 ? (1+passed+ranked.filter(x=>score(x)>score(v)).length)+'位　':''
-    return team+`<div class="person ${state.first===v.id?'current':''}" style="--pc:${v.color}">
+    const status=state.first===v.id?'current':pressed.has(v.id)?'pressed':''
+    return team+`<div class="person ${status}" style="--pc:${v.color}">
       <div class="name">${cardStatus(v)}<b>${rank}${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
         ${times.get(v.id)||''}
         ${v.flavor?'<small class="flavor">'+esc(v.flavor)+'</small>':''}

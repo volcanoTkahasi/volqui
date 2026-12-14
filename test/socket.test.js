@@ -19,6 +19,13 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
     assert.equal(res.status,200,route)
     assert((await res.text()).length>0)
   }
+  for (const name of ['chat','buzz','yes','no','skip','end']) {
+    const res=await fetch(base+'/se/'+name+'.wav')
+    assert.equal(res.status,200,name)
+    const wav=Buffer.from(await res.arrayBuffer())
+    assert.equal(wav.toString('ascii',8,12),'WAVE',name)
+    assert(wav.subarray(44).some(byte=>byte!==0),name)
+  }
   async function open() {
     const s=client(base,{autoConnect:false,forceNew:true,reconnection:false})
     peers.push(s)

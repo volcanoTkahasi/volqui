@@ -30,10 +30,20 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   const send=(s,d)=>s.timeout(3000).emitWithAck('command',d)
   const h=await open(), a=await open(), b=await open(), watch=await open()
   const join={type:'join',room:'quiz',password:'test'}
-  assert((await send(h,{...join,type:'create',title:'大会',name:'H'})).token)
+  assert((await send(h,{...join,type:'create',title:'大会',name:'H',rules:{single:false}})).token)
   const A=await send(a,{...join,name:'A',mode:'chat'})
   const B=await send(b,{...join,name:'B'})
   assert((await send(watch,{...join,name:'観戦',role:'watch'})).me)
+  async function chat(sender,text,answer) {
+    const received=peers.map(peer=>once(peer,'chatLine'))
+    assert((await send(sender,{type:'chat',text,match:1,version:1})).ok)
+    for (const [line] of await Promise.all(received)) {
+      assert.equal(line.text,text)
+      assert.equal(line.answer,answer)
+    }
+  }
+  await chat(h,'開始します',0)
+  await chat(b,'よろしく',0)
   const cmd={match:1,version:1}
   const opening=new Promise(resolve=>{
     function listen(state){
@@ -55,6 +65,7 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   }))
   assert((await send(a,{...cmd,type:'buzz'})).ok)
   assert.deepEqual(await Promise.all(heard),peers.map(()=>A.me))
+  await chat(a,'東京',1)
   await send(b,{...cmd,type:'buzz'})
   const next=new Promise(resolve=>{
     watch.on('state',(state,sound)=>{if(sound==='no')resolve(state)})

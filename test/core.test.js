@@ -32,8 +32,23 @@ test('ID、パスワード、40文字上限、観戦者の権限、通常の自�
   assert.equal(other.room.game.players.length,1)
   assert.equal(r.game.players.length,4)
 })
+test('ルール指定なしで作成するとシングルで誤答時に問題が終了する',()=>{
+  const {r,act,x}=setup()
+  assert.equal(r.game.c.single,true)
+  act('H','reset')
+  act('A','buzz')
+  act('B','buzz')
+  act('H','no')
+  assert.equal(r.game.byId(x.id).wrong,1)
+  assert.equal(r.game.phase,'closed')
+  assert.equal(r.game.first,null)
+  act('H','reset')
+  assert.equal(r.game.q,2)
+})
 test('リセット受付、同時刻の受信順、誤答の繰り上げ、二重判定、次問',()=>{
-  const {r,act,x,y,z}=setup(), g=r.game
+  const {r,act,x,y,z}=setup()
+  act('H','newGame',{rules:{single:false}})
+  const g=r.game
   assert.throws(()=>act('B','buzz'))
   act('H','reset')
   assert.equal(act('C','buzz').sound,'buzz')
@@ -132,7 +147,7 @@ for(let r=0;r<rules.length;r++)test('ルール '+rules[r][0],()=>{
   assert.equal(g.phase,'finished')
 })
 test('休み問題数、連答、Swedish指定ペナルティ、Time Race一時停止',()=>{
-  let g=game(1,{m:2})
+  let g=game(1,{m:2,single:false})
   answer(g,1,false);answer(g,2,true)
   for(let i=0;i<2;i++){g.reset(200);assert(!g.can(1));g.close(220)}
   g.reset(300);assert(g.can(1))
@@ -179,7 +194,7 @@ test('司会の再接続が切断通知より早ければ再試行できる',()=
 })
 
 test('7○3×・限定30問は最終問の判定後に正解数、次に誤答数で決定',()=>{
-  const g=game(0,{n:7,m:3,limit:30})
+  const g=game(0,{n:7,m:3,limit:30,single:false})
   answer(g,1,false);answer(g,2,true)
   answer(g,1,true)
   g.adjust(1,1)

@@ -22,7 +22,7 @@ export function config(raw = {}) {
     fewerWrong: raw.fewerWrong !== false,
     seconds: number(raw.seconds ?? 180, 1, 86400, 'タイマー'),
     bonus: [0,1,2,4,5,6,15].includes(r) ? number(raw.bonus ?? 0, 0, 2, '連答') : 0,
-    single: raw.single === true
+    single: raw.single !== false
   }
   if (r === 7 && raw.table != null) {
     check(Array.isArray(raw.table) && raw.table.length === c.n, 'Swedishの表を確認してください。')

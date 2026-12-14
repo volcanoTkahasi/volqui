@@ -53,7 +53,7 @@ const files={
 const audioData=new Map(Object.entries(files).map(([key,name])=>[key,
   fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
 ]))
-const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット解答',skip:'スルー',end:'時間終了'}
+const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',skip:'スルー',end:'時間終了'}
 function audio() {
   try {
     if (!soundContext) {
@@ -80,7 +80,7 @@ async function tone(type,volume = pref.volume) {
     return
   }
   let t = ctx.currentTime
-  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], skip:[330]}
+  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], skip:[330], answer:[1047,1568]}
   for (const hz of notes[type] || []) {
     const oscillator = ctx.createOscillator(), gain = ctx.createGain()
     oscillator.type = type === 'no' ? 'triangle' : 'sine'
@@ -125,7 +125,7 @@ function setRules(root,initial = {}) {
     '<div class="row"><label>タイマー<select id="timerEnabled">'+options(['オフ','オン'],initial.timerEnabled===false?0:1)+'</select></label>'+
     number('seconds','制限時間（秒）',initial.seconds ?? 180,1,86400)+'</div><small id="raceHint">Time Race はタイマー必須です。</small>'+
     '<details><summary>詳細設定</summary><div id="extra"></div>'+
-    '<label>誤答時<select id="single">'+options(['次の人へ（エンドレス）','問題を終了（シングル）'],initial.single?1:0)+'</select></label></details>'
+    '<label>誤答時<select id="single">'+options(['次の人へ（エンドレス）','問題を終了（シングル）'],initial.single===false?0:1)+'</select></label></details>'
   let timerChoice = sel('timerEnabled').value
   function refresh() {
     const r=nval('rule'), race=r===3
@@ -170,7 +170,6 @@ function setRules(root,initial = {}) {
     table:nval('custom') ? Array.from({length:nval('n')},(_,i)=>nval('sw'+i)) : null
   })
 }
-let readRules
 function entry(make,id='') {
   making = make
   $('top').hidden = true
@@ -186,8 +185,6 @@ function entry(make,id='') {
   $('hint').hidden = !make
   $('role').hidden = make
   $('submit').textContent = make ? '作成して司会になる' : '入室する'
-  $('ruleFields').replaceChildren()
-  if (make) readRules = setRules($('ruleFields'))
 }
 $('make').onclick = () => entry(true)
 $('enter').onclick = () => entry(false)
@@ -203,7 +200,6 @@ function joined(res) {
   store('sessionStorage',storageKey(res.room),res.token)
   history.replaceState(null,'',url(res.room))
   $('password').value = ''
-  $('ruleFields').replaceChildren()
   notify('')
 }
 $('entryForm').onsubmit = e => {
@@ -213,7 +209,7 @@ $('entryForm').onsubmit = e => {
   $('submit').disabled = true
   send({type:making?'create':'join',room:$('roomId').value,title:$('title').value,
     name:$('nickname').value.trim(),password:$('password').value,role:document.querySelector('[name=role]:checked').value,
-    flavor:pref.flavor,color:pref.color,mode:pref.mode,rules:making ? readRules() : undefined},joined,
+    flavor:pref.flavor,color:pref.color,mode:pref.mode},joined,
     ()=>{busy=false;$('submit').disabled=false})
 }
 function clearQueued() { inFlight=null; clearTimeout(queued); queued = null }
@@ -295,7 +291,7 @@ if (socket) {
     const lines=state.chat
     if (lines.filter(x=>!x.system).length>=60) lines.splice(lines.findIndex(x=>!x.system),1)
     lines.push(line)
-    if (line.answer && line.sender!==me) tone('answer')
+    tone('answer')
     renderChat(state)
     renderResponse(state)
   })

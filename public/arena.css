@@ -80,6 +80,15 @@ body:has(#game:not([hidden])) #notice {position:fixed;top:58px;left:50%;transfor
  #game .chat {position:static;order:2}
  #game .players {padding:10px;order:3}
  #game .stage {order:1}
+ :root {--push-height:clamp(64px,10dvh,84px);--push-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+ html:has(#game:not([hidden]) #push:not([hidden])) {scroll-padding-bottom:calc(var(--push-height) + var(--push-bottom) + 12px)}
+ #game:has(#push:not([hidden])) {padding-bottom:calc(var(--push-height) + var(--push-bottom) + 12px)}
+ #push,#push:disabled {
+   position:fixed;z-index:5;bottom:var(--push-bottom);left:0;right:0;margin:0 auto;
+   width:min(460px,calc(100% - 24px));height:var(--push-height);padding:4px 8px;
+   border-radius:14px;box-shadow:0 3px 0 #0002,0 0 0 5px #fafafa,0 0 18px #0002
+ }
+ #pushHint {display:block;line-height:1.3;font-size:14px}
  #feed {height:180px}
  #chatForm input {height:44px}
  #roster .wrongEdit,#roster .person>.row {min-width:52px}

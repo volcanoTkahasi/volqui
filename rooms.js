@@ -54,6 +54,13 @@ function switchRole(r,m,player) {
   m.player=player
   m.hidden=false
 }
+// 新規ルームでは、最初の選手が参加した時だけ第1問を開く。
+function openFirstQuestion(room,now) {
+  const g=room.game
+  if (room.match!==1 || g.phase!=='waiting' || g.c.r!==0 || g.c.w!==1 || !g.players.length) return
+  g.reset(now)
+  room.roundKey=ticket()
+}
 function elect(r,now) {
   if (r.host != null || now < r.electAt) return false
   const available=r.members.filter(v=>v.sid && v.player)
@@ -126,6 +133,7 @@ export class Arena {
     else announce(room,m.name+'さんが'+(m.player?'プレイヤー':'観戦者')+'として'+(returning?'復帰':'入室')+'しました')
     room.emptyAt = null
     elect(room,now)
+    if (m.player) openFirstQuestion(room,now)
     this.connections.set(sid,{room,m})
     this.rooms.set(id,room)
     return {room,m}
@@ -173,6 +181,7 @@ export class Arena {
       check(d.match===r.match && typeof d.player==='boolean','参加区分を確認してください。')
       if (m.player!==d.player) {
         switchRole(r,m,d.player)
+        if (m.player) openFirstQuestion(r,now)
         announce(r,m.name+'さんが'+(m.player?(g.byId(m.id)?'プレイヤーに移りました':'次の試合から参加します'):'観戦に移りました'))
       }
     } else if (d.type === 'profile') {

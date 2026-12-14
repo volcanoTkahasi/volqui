@@ -38,7 +38,13 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   const h=await open(), a=await open(), b=await open(), watch=await open()
   const join={type:'join',room:'quiz',password:'test'}
   assert((await send(h,{...join,type:'create',title:'大会',name:'H',rules:{single:false}})).token)
+  const opening=once(a,'state')
   const A=await send(a,{...join,name:'A',mode:'chat'})
+  const [opened]=await opening
+  assert.equal(opened.phase,'open')
+  assert.equal(opened.q,1)
+  assert.equal(opened.rules.timerEnabled,false)
+  assert(opened.members.find(m=>m.id===A.me).can)
   const B=await send(b,{...join,name:'B'})
   assert((await send(watch,{...join,name:'観戦',role:'watch'})).me)
   async function chat(sender,text,answer) {
@@ -51,16 +57,7 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   }
   await chat(h,'開始します',0)
   await chat(b,'よろしく',0)
-  const cmd={match:1,version:1}
-  const opening=new Promise(resolve=>{
-    function listen(state){
-      if(state.phase==='open'){a.off('state',listen);resolve([state])}
-    }
-    a.on('state',listen)
-  })
-  assert((await send(h,{...cmd,type:'reset',version:0})).ok)
-  const [opened]=await opening
-  cmd.roundKey=opened.roundKey
+  const cmd={match:opened.match,version:opened.version,roundKey:opened.roundKey}
   assert(cmd.roundKey)
   assert((await send(a,{...cmd,type:'buzz',roundKey:'old'})).error)
   assert((await send(watch,{...cmd,type:'buzz'})).error)

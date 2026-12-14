@@ -18,7 +18,7 @@ export function config(raw = {}) {
     l: l ? number(raw.l ?? l, r === 15 ? 0 : 1, r === 15 ? 100 : 9999, 'L') : 0,
     w: r === 12 ? 1 : number(raw.w ?? 1, 1, 60, '勝ち抜け人数'),
     limit: number(raw.limit ?? 0, 0, 9999, '限定問題数'),
-    timerEnabled: r === 3 || raw.timerEnabled !== false,
+    timerEnabled: r === 3 || raw.timerEnabled === true,
     fewerWrong: raw.fewerWrong !== false,
     seconds: number(raw.seconds ?? 180, 1, 86400, 'タイマー'),
     bonus: [0,1,2,4,5,6,15].includes(r) ? number(raw.bonus ?? 0, 0, 2, '連答') : 0,

@@ -132,7 +132,7 @@ function setRules(root,initial = {}) {
     number('limit','限定問題数（0で無制限）',initial.limit ?? 0,0)+
     '<div id="limitOptions"><small id="limitHint"></small><label>同点時の順位<select id="tie">'+
     options(['×が少ない方が上','同順位'],initial.fewerWrong===false?1:0)+'</select></label></div>'+
-    '<div class="row"><label>タイマー<select id="timerEnabled">'+options(['オフ','オン'],initial.timerEnabled===false?0:1)+'</select></label>'+
+    '<div class="row"><label>タイマー<select id="timerEnabled">'+options(['オフ','オン'],initial.timerEnabled && initial.r!==3 ? 1 : 0)+'</select></label>'+
     number('seconds','制限時間（秒）',initial.seconds ?? 180,1,86400)+'</div><small id="raceHint">Time Race はタイマー必須です。</small>'+
     '<details><summary>詳細設定</summary><div id="extra"></div>'+
     '<label>誤答時<select id="single">'+options(['次の人へ（エンドレス）','問題を終了（シングル）'],initial.single===false?0:1)+'</select></label></details>'
@@ -662,10 +662,11 @@ function render() {
   if (c.limit) { $('progress').max=c.limit; $('progress').value=s.q }
   $('info').textContent=([c.n+'○'+c.m+'×',c.n+'○'+c.m+'休'][c.r] || rules[c.r][0])+' ⓘ'
   drawClock()
-  $('status').textContent=first?'解答権　／　'+(first.mode==='chat'?'チャット':'発声'):
+  const waitingForPlayers=s.phase==='waiting' && !s.members.some(v=>v.player && v.online)
+  $('status').textContent=waitingForPlayers?'待機中':first?'解答権　／　'+(first.mode==='chat'?'チャット':'発声'):
     s.phase==='finished'?(s.limitReached?'限定'+c.limit+'問終了 ／ 結果発表':'結果発表'):open?'早押し':'司会の操作待ち'
   $('answer').parentElement.classList.toggle('hot',!!first)
-  $('answer').textContent=first?.name || (s.phase==='finished'?'試合終了':open?
+  $('answer').textContent=waitingForPlayers?'プレイヤーの参加待ち':first?.name || (s.phase==='finished'?'試合終了':open?
     (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'リセット待ち')
   renderResponse(s)
   $('queue').innerHTML=s.order.map((o,i)=>{

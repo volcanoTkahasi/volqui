@@ -1,5 +1,5 @@
 ﻿import { rules } from './rules.js'
-import { soundFiles } from './sounds.js'
+import { soundFiles } from './sounds.js?v=se2'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -48,7 +48,7 @@ const clips=new Map()
 const audioData=new Map(Object.entries(soundFiles).map(([key,name])=>[key,
   fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
 ]))
-const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',skip:'スルー',end:'時間終了'}
+const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',end:'時間終了'}
 function showAudioStatus() {
   $('enableSound').hidden=!pref.volume || soundContext?.state==='running'
 }
@@ -90,7 +90,7 @@ async function tone(type,volume = pref.volume) {
     return
   }
   let t = ctx.currentTime
-  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], skip:[330], answer:[1047,1568]}
+  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], answer:[1047,1568]}
   for (const hz of notes[type] || []) {
     const oscillator = ctx.createOscillator(), gain = ctx.createGain()
     oscillator.type = type === 'no' ? 'triangle' : 'sine'
@@ -356,7 +356,7 @@ $('invite').onclick = async () => {
   try { await navigator.clipboard.writeText(link); notify('招待URLをコピーしました。') }
   catch { prompt('招待URLをコピーしてください。',link) }
 }
-const keyActions={buzz:'早押し',yes:'○ 正解',no:'× 誤答',skip:'スルー',reset:'リセット',toggleTime:'タイマー開始／停止',rewind:'時間を戻す'}
+const keyActions={buzz:'早押し',yes:'○ 正解',no:'× 誤答',skip:'スルー',toggleTime:'タイマー開始／停止',rewind:'時間を戻す'}
 const defaultKeys={buzz:'Space'}
 function keyLabel(code) { return code ? code.replace(/^Key|^Digit/,'') : '未設定' }
 function savedKeys() { return {...pref.shortcuts,buzz:pref.key} }
@@ -515,7 +515,7 @@ function playerStatus(v) {
   if (x?.wrong) return '誤答済み'
   if (x?.miss) return 'MISS'
   if (p.until && p.until>=state.q) return '休み 残り'+(p.until-state.q+1)+'問'
-  if (state.phase!=='open') return 'リセット待ち'
+  if (state.phase!=='open') return '開始待ち'
   if (v.id===state.first) return '解答中'
   if (x) return x.left?'次問待ち':'順番待ち'
   return v.can?'受付中':'待機中'
@@ -565,6 +565,7 @@ function drawBoard() {
   $('commit').disabled=!b.locked || !!remaining
   $('boardHelp').textContent=!b.locked?'最初の公開で全員の受付が終了します。':remaining?'未判定 '+remaining+'件。公開して○×を選んでください。':'未提出は得点変更なし。確定すると全員の得点に反映されます。'
 }
+$('startRound').onclick=()=>command('reset')
 $('startBoard').onclick=()=>command('startBoard')
 $('boardForm').onsubmit=e=>{
   e.preventDefault()
@@ -667,7 +668,7 @@ function render() {
     s.phase==='finished'?(s.limitReached?'限定'+c.limit+'問終了 ／ 結果発表':'結果発表'):open?'早押し':'司会の操作待ち'
   $('answer').parentElement.classList.toggle('hot',!!first)
   $('answer').textContent=waitingForPlayers?'プレイヤーの参加待ち':first?.name || (s.phase==='finished'?'試合終了':open?
-    (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'リセット待ち')
+    (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'開始待ち')
   renderResponse(s)
   $('queue').innerHTML=s.order.map((o,i)=>{
     const v=person(o.id)
@@ -678,19 +679,15 @@ function render() {
   renderPush()
   $('manage').hidden=$('hostPanel').hidden=!host()
   if (host()) {
-    document.querySelectorAll('[data-cmd]').forEach(b=>{
-      b.disabled=b.dataset.cmd==='reset'?s.phase==='finished':b.dataset.cmd==='skip'?!open:!first
-    })
     const boardMode=!!s.board || c.r===19
+    $('startRound').hidden=open || s.phase==='finished' || waitingForPlayers
+    $('startRound').textContent=c.r===19?(s.q?'次のボード':'ボード開始'):(s.board?'次は早押し':'試合開始')
+    for (const button of document.querySelectorAll('[data-cmd]')) {
+      button.hidden=boardMode
+      button.disabled=button.dataset.cmd==='skip'?!open:!first
+    }
     $('startBoard').hidden=c.r!==0 || s.phase==='finished' || (open && (!!s.board || !!s.order.length))
     $('startBoard').textContent=open?'この問題をボードにする':'ボードで第'+(s.q+1)+'問を開始'
-    for (const button of document.querySelectorAll('[data-cmd]')) {
-      if (button.dataset.cmd==='reset') {
-        button.hidden=boardMode && open
-        button.classList.toggle('boardNext',boardMode)
-        button.textContent=c.r===19?(s.q?'次のボード':'ボード開始'):(s.board?'次は早押し':'リセット')
-      } else button.hidden=boardMode
-    }
     $('toggleTime').textContent=s.running?'一時停止':'タイマー開始'
     $('toggleTime').disabled=$('rewind').disabled=s.phase==='finished'
     for (const button of document.querySelectorAll('#hostPanel [data-shortcut]')) delete button.dataset.shortcut
@@ -749,8 +746,6 @@ $('roster').onclick = e => {
 document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
   const type=b.dataset.cmd
   if (type==='yes' && state.rules.r===13 && !$('target').value) return notify('攻撃する相手を選んでください。')
-  if (type==='reset' && state.phase==='open' && state.order.length &&
-      !confirm('同じ問題で押し順を取り直しますか？ 誤答済みの人は引き続き押せません。')) return
   command(type,{id:+$('target').value})
 })
 $('toggleTime').onclick=()=>command('timer',{action:state.running?'pause':'start'})

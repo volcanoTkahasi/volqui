@@ -57,7 +57,7 @@ progress { width:100%; height:7px; accent-color:var(--green) }
 #push { background:linear-gradient(160deg,#ff5c59,#ec3446); width:100%; min-height:128px; color:white; box-shadow:0 6px #ac2537; margin:0 0 13px; border:none; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent }
 #push b { display:block; font:1000 italic 40px Arial; letter-spacing:.04em }
 #push:disabled { background:#dfeae8; color:#526d69; box-shadow:0 4px #bfd1cf; opacity:1 }
-.controls { display:grid; grid-template-columns:repeat(4,1fr); gap:8px }
+.controls { display:grid; grid-template-columns:repeat(3,1fr); gap:8px }
 .controls button { padding:13px 4px; font-size:16px }
 .tools { flex-wrap:wrap; margin:12px 0; gap:6px }
 .tools button,.person button,#manage { font-size:13px; padding:6px 9px }
@@ -118,7 +118,6 @@ dialog::backdrop { background:#0d272c80 }
   nav { gap:3px }
   nav .row { gap:4px }
   #connection { font-size:11px }
-  .controls { grid-template-columns:1fr 1fr }
   .person { grid-template-columns:1fr auto }
   .person .name { grid-row:span 2 }
 }
@@ -155,4 +154,4 @@ dialog::backdrop { background:#0d272c80 }
 .answerCard [aria-pressed=true] { background:#e7f3f2; box-shadow:inset 0 0 0 2px currentColor }
 #board small { display:block; margin-top:5px }
 #boardTools button,#startBoard { margin-bottom:8px }
-.controls .boardNext { grid-column:1 / -1 }
+#startRound { margin-bottom:8px }

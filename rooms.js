@@ -257,27 +257,27 @@ export class Arena {
           g.reset(now,d.type==='startBoard')
           r.roundKey = ticket()
         } else {
-          check(g.phase === 'open','先にリセットを押してください。')
+          check(g.phase === 'open','受付開始を待ってください。')
           if (d.type === 'skip') {
             g.log('スルー')
             announce(r,'第'+g.q+'問　スルー')
             g.close(now)
-            sound = 'skip'
           } else {
             check(['yes','no'].includes(d.type) && g.first != null && d.answer === g.first,'解答者が変わりました。')
             const name = r.members.find(v => v.id === g.first).name
             g.judge(d.type === 'yes',d.id,now)
             g.log(name+(d.type === 'yes' ? ' ○' : ' ×'))
             announce(r,'第'+g.q+'問　'+name+'さん　'+(d.type==='yes'?'○ 正解':'× 誤答'))
-            if (d.type==='yes' && g.phase==='closed') {
-              const paused = g.c.r===3 && !g.deadline
-              const previousOrder=g.order
-              g.reset(now)
-              g.previousOrder=previousOrder
-              if (paused) g.pause(now)
-              r.roundKey = ticket()
-            }
             sound = d.type
+          }
+          // 早押しの問題が終了したときだけ、次問の受付を開く。
+          if (g.phase==='closed') {
+            const paused = g.c.r===3 && !g.deadline
+            const previousOrder=g.order
+            g.reset(now)
+            g.previousOrder=previousOrder
+            if (paused) g.pause(now)
+            r.roundKey = ticket()
           }
         }
       }

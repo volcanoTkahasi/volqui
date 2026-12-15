@@ -3,6 +3,5 @@ export const soundFiles = {
   yes: 'OtoLogic_DingDong01-4.mp3',
   no: 'OtoLogic_Quiz-Buzzer02-1(Mid).mp3',
   answer: 'bigsoundbank_woodblock_A.mp3',
-  skip: 'skip.wav',
   end: 'end.wav'
 }

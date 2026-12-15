@@ -7,7 +7,7 @@
   <title>ボルクイ ｜ オンライン早押しクイズ</title>
   <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css">
   <script defer src="/socket.io/socket.io.js"></script>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/app.js?v=se2"></script>
 </head>
 <body>
 <header><nav>
@@ -87,11 +87,11 @@
         <div id="hostPanel" hidden>
           <button class="full" id="startBoard" hidden>この問題をボードにする</button>
           <div id="targetWrap" hidden><label>攻撃相手<select id="target"></select></label></div>
+          <button class="full green" id="startRound" hidden>試合開始</button>
           <div class="controls">
             <button data-cmd="yes" class="red">○ 正解</button>
             <button data-cmd="no" class="blue">× 誤答</button>
             <button data-cmd="skip">スルー</button>
-            <button data-cmd="reset" class="green">リセット</button>
           </div>
           <div class="row tools">
             <button id="toggleTime">タイマー開始</button>

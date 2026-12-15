@@ -52,6 +52,11 @@ export class Game {
     const start = r === 8 ? 10 : r === 17 ? 1 : [12,13].includes(r) ? n : 0
     const p = {id, team:Math.floor(this.players.length/5), score:start, correct:0,
       wrong:0, x:0, until:0, combo:0, sets:0, leg:1, part:0, offset:0}
+    if (r===17 && this.q) {
+      // 途中参加は既存チームを組み替えず、未確定の空き枠から埋める。
+      p.team=0
+      while (this.team(p).length>=5 || this.team(p).some(v=>v.rank)) p.team++
+    }
     this.players.push(p)
     this.roll(p)
   }
@@ -84,17 +89,29 @@ export class Game {
     else if (action === 'reset') { this.deadline = 0; this.left = this.c.seconds*1000 }
     else throw Error('タイマー操作が不正です。')
   }
+  get startIssue() {
+    const {r,w}=this.c, size=this.players.length
+    if (!size) return 'プレイヤーの参加を待ってください。'
+    if (r===17 && (size<10 || size%5)) return 'AQLは5人ずつ、2チーム以上必要です。'
+    if ([12,13].includes(r) && size<=w) return 'ライフ制は勝ち抜け人数より多い参加者が必要です。'
+    if (r!==3 && w>(r===17 ? size/5 : size)) return '勝ち抜け人数に必要な参加者を待っています。'
+    return ''
+  }
+  setQuestion(q) {
+    const max=this.c.limit || 9999
+    check(this.phase==='open','受付中に問題番号を変更できます。')
+    check(Number.isInteger(q) && q>=1 && q<=max,'問題番号は1～'+max+'の整数です。')
+    check(q!==this.q,'現在と異なる問題番号を指定してください。')
+    // 問題番号の訂正で休みの残り問題数を変えない。
+    for (const p of this.players) p.until=p.until>=this.q ? p.until+q-this.q : 0
+    this.log('問題番号を第'+q+'問に変更')
+    this.q=q
+  }
   reset(now,board=false) {
     check(!this.board || this.phase!=='open','ボードの判定を確定してください。')
     check(this.phase !== 'finished', '新しい試合を開始してください。')
-    const {r,w} = this.c
-    if (!this.q) {
-      const size = this.players.length
-      check(size > 0, 'プレイヤーの参加を待ってください。')
-      if (r === 17) check(size >= 10 && size % 5 === 0, 'AQLは入室順に5人ずつ、2チーム以上必要です。')
-      if ([12,13].includes(r)) check(size > w, 'ライフ制は勝ち抜け人数より多い参加者が必要です。')
-      if (r !== 3) check(w <= (r === 17 ? size/5 : size), '勝ち抜け人数を調整してください。')
-    }
+    const {r} = this.c
+    if (!this.q) check(!this.startIssue,this.startIssue)
     if (this.phase === 'open') {
       // 同じ問題の再受付では、誤答済み・抽選失敗の人は復帰させない。
       this.order = this.order.filter(x => x.wrong || x.miss)

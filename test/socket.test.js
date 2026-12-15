@@ -52,7 +52,8 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   assert.equal(opened.rules.timerEnabled,false)
   assert(opened.members.find(m=>m.id===A.me).can)
   const B=await send(b,{...join,name:'B'})
-  assert((await send(watch,{...join,name:'観戦',role:'watch'})).me)
+  const W=await send(watch,{...join,name:'観戦',role:'watch'})
+  assert.ok(W.me)
   async function chat(sender,text,answer) {
     const received=peers.map(peer=>once(peer,'chatLine'))
     assert((await send(sender,{type:'chat',text,match:1,version:1})).ok)
@@ -106,5 +107,15 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   assert.deepEqual((await back)[0],[])
   assert.equal(leaked.length,2) // 新司会が受け取った交代時と復帰時のみ
   assert.equal(rejoined.members.find(v=>v.id===B.me).stats.score,1)
+  const active=[a,c,h,watch]
+  const victory=active.map(peer=>once(peer,'victory'))
+  assert((await send(c,{type:'win',id:A.me,match:1})).ok)
+  assert.deepEqual(await Promise.all(victory),active.map(()=>[false]))
+  const kicked=once(watch,'kicked')
+  assert((await send(c,{type:'kick',id:W.me,match:1})).ok)
+  assert.deepEqual(await kicked,['quiz'])
+  assert(!io.sockets.adapter.rooms.get('quiz:quiz').has(watch.id))
+  assert((await send(watch,{type:'chat',text:'退出後'})).error)
+  assert((await send(watch,{type:'resume',room:'quiz',token:W.token})).error)
 })
 

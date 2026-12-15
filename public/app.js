@@ -1,5 +1,5 @@
 ﻿import { rules } from './rules.js'
-import { soundFiles } from './sounds.js?v=se2'
+import { soundFiles } from './sounds.js?v=host1'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -18,6 +18,7 @@ function store(area,key,value) {
 const pref = {flavor:'',name:'',mode:'voice',color:'#008673',volume:70,key:'Space',delay:0,
   ...store('localStorage','volqui.preferences')}
 function save() { store('localStorage','volqui.preferences',pref) }
+const excluded=new Set()
 let inFlight = null
 let state = null, me = null, making = true, busy = false, queued = null, soundContext
 let draftKeys, listening = false, baseTime = 0, lastChat = '', noticeTimer, timerActive = false
@@ -48,7 +49,7 @@ const clips=new Map()
 const audioData=new Map(Object.entries(soundFiles).map(([key,name])=>[key,
   fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
 ]))
-const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',end:'時間終了'}
+const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',win:'勝ち抜け',end:'時間終了'}
 function showAudioStatus() {
   $('enableSound').hidden=!pref.volume || soundContext?.state==='running'
 }
@@ -73,7 +74,7 @@ function audio() {
 for (const event of ['pointerup','keydown','click']) {
   document.addEventListener(event,audio,true)
 }
-async function tone(type,volume = pref.volume) {
+async function tone(type,volume = pref.volume,delay=0) {
   if (!volume || !type) return
   const ctx = soundContext
   if (!ctx || ctx.state!=='running') {
@@ -86,7 +87,7 @@ async function tone(type,volume = pref.volume) {
     source.buffer=buffer
     gain.gain.value=volume/100
     source.connect(gain).connect(ctx.destination)
-    source.start()
+    source.start(ctx.currentTime+delay)
     return
   }
   let t = ctx.currentTime
@@ -207,6 +208,7 @@ $('back').onclick = () => {
 }
 function joined(res) {
   if (pref.volume) audio()
+  if (!state || state.room!==res.room || me!==res.me) excluded.clear()
   me = res.me
   store('sessionStorage',storageKey(res.room),res.token)
   history.replaceState(null,'',url(res.room))
@@ -284,6 +286,16 @@ function showReport() {
 if (socket) {
   let firstState=true
   socket.on('connect',()=>{firstState=true})
+  socket.on('kicked',room=>{
+    if (state?.room!==room) return
+    store('sessionStorage',storageKey(room),null)
+    busy=false
+    $('submit').disabled=false
+    lobby('')
+    notify('司会の操作でルームから退出しました。')
+  })
+  socket.on('victory',afterJudge=>{if(state) tone('win',pref.volume,afterJudge?0.65:0)})
+  socket.on('drawResult',showDraw)
   socket.on('visibilityReport',rows=>{
     if (host()) { visibilityReport=rows; showReport(); renderRoster() }
   })
@@ -543,7 +555,7 @@ function drawBoard() {
   const rows=new Map((b?.rows||[]).map(row=>[row.id,row]))
   const players=s.members.filter(v=>rows.has(v.id) || (v.player && v.online && v.stats && !v.stats.rank && !v.stats.out))
   const canSubmit=active && b && !b.locked && self().player && players.includes(self())
-  $('boardState').textContent=s.phase==='finished'?'試合終了':!b?'ボード開始待ち':!active?'判定確定':b.locked?'受付終了・採点中':'ボード受付中'
+  $('boardState').textContent=s.phase==='finished'?'試合終了':!b?s.waiting:!active?'判定確定':b.locked?'受付終了・採点中':'ボード受付中'
   $('submitted').textContent='提出 '+rows.size+' / '+players.length
   $('boardForm').hidden=!canSubmit
   if (!canSubmit) $('boardText').value=''
@@ -589,6 +601,7 @@ function renderRoster() {
   const score=v=>r===17?v.total:r===11?v.stats.sets*10000+v.stats.score:v.stats.score
   const final=state.phase==='finished'
   const ranked=players.filter(v=>!v.stats.out && !v.stats.rank)
+  if (r===17) players.sort((a,b)=>a.stats.team-b.stats.team)
   if (final && r!==17) players.sort((a,b)=>(a.stats.rank||999)-(b.stats.rank||999) ||
     Number(!!a.stats.out)-Number(!!b.stats.out) || (state.limitReached?a.limitRank-b.limitRank:score(b)-score(a)))
   const passed = players.filter(v=>v.stats.rank).length
@@ -656,6 +669,8 @@ function render() {
   $('switchRole').hidden=host()
   $('switchRole').textContent=own.player?'観戦に移る':'プレイヤーになる'
   showReport()
+  if ($('drawList')) refreshDrawList()
+  if (!host() && $('management')) $('dialog').close()
   $('question').textContent=s.q?'第 '+s.q+' 問'+(c.limit?' / '+c.limit:''):'待機室'
   if (!s.q && c.limit) $('question').textContent='待機室 ／ 限定'+c.limit+'問'
   $('clock').hidden=$('toggleTime').hidden=$('rewind').hidden=!c.timerEnabled
@@ -663,11 +678,11 @@ function render() {
   if (c.limit) { $('progress').max=c.limit; $('progress').value=s.q }
   $('info').textContent=([c.n+'○'+c.m+'×',c.n+'○'+c.m+'休'][c.r] || rules[c.r][0])+' ⓘ'
   drawClock()
-  const waitingForPlayers=s.phase==='waiting' && !s.members.some(v=>v.player && v.online)
+  const waitingForPlayers=s.phase==='waiting'
   $('status').textContent=waitingForPlayers?'待機中':first?'解答権　／　'+(first.mode==='chat'?'チャット':'発声'):
     s.phase==='finished'?(s.limitReached?'限定'+c.limit+'問終了 ／ 結果発表':'結果発表'):open?'早押し':'司会の操作待ち'
   $('answer').parentElement.classList.toggle('hot',!!first)
-  $('answer').textContent=waitingForPlayers?'プレイヤーの参加待ち':first?.name || (s.phase==='finished'?'試合終了':open?
+  $('answer').textContent=waitingForPlayers?s.waiting:first?.name || (s.phase==='finished'?'試合終了':open?
     (c.r===3 && !s.running?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'開始待ち')
   renderResponse(s)
   $('queue').innerHTML=s.order.map((o,i)=>{
@@ -680,16 +695,19 @@ function render() {
   $('manage').hidden=$('hostPanel').hidden=!host()
   if (host()) {
     const boardMode=!!s.board || c.r===19
-    $('startRound').hidden=open || s.phase==='finished' || waitingForPlayers
-    $('startRound').textContent=c.r===19?(s.q?'次のボード':'ボード開始'):(s.board?'次は早押し':'試合開始')
+    $('startRound').hidden=s.phase!=='closed' || !s.board
+    $('startRound').textContent=c.r===19?'次のボード':'次は早押し'
+    $('undo').disabled=!s.undoLabel
+    $('undo').title=s.undoLabel?s.undoLabel+'を取り消す':'取り消せる操作はありません'
+    $('editQuestion').disabled=!open
     for (const button of document.querySelectorAll('[data-cmd]')) {
       button.hidden=boardMode
       button.disabled=button.dataset.cmd==='skip'?!open:!first
     }
-    $('startBoard').hidden=c.r!==0 || s.phase==='finished' || (open && (!!s.board || !!s.order.length))
+    $('startBoard').hidden=c.r!==0 || waitingForPlayers || s.phase==='finished' || (open && (!!s.board || !!s.order.length))
     $('startBoard').textContent=open?'この問題をボードにする':'ボードで第'+(s.q+1)+'問を開始'
     $('toggleTime').textContent=s.running?'一時停止':'タイマー開始'
-    $('toggleTime').disabled=$('rewind').disabled=s.phase==='finished'
+    $('toggleTime').disabled=$('rewind').disabled=waitingForPlayers || s.phase==='finished'
     for (const button of document.querySelectorAll('#hostPanel [data-shortcut]')) delete button.dataset.shortcut
     for (const [action,code] of Object.entries(savedKeys())) {
       if (action==='buzz' || !keyActions[action]) continue
@@ -751,11 +769,16 @@ document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{
 $('toggleTime').onclick=()=>command('timer',{action:state.running?'pause':'start'})
 $('rewind').onclick=()=>command('timer',{action:'reset'})
 $('newGame').onclick=()=>{
-  modal('試合設定','<form id="again"><div id="settings"></div><p>開始すると全員の得点・履歴を初期化し、切断中の選手を除外します。</p><button class="green full">新しい試合を準備</button></form>')
+  modal('試合設定','<form id="again"><div id="settings"></div><p>適用すると全員の得点・履歴・Undoを初期化し、接続中のプレイヤーで新しい試合を始めます。</p><button class="green full">設定を適用して開始</button></form>')
   const read=setRules($('settings'),state.rules)
   $('again').onsubmit=e=>{
     e.preventDefault()
-    if (confirm('現在の試合を終了し、全員の得点を初期化しますか？')) command('newGame',{rules:read()},()=>$('dialog').close())
+    const form=e.target
+    const rules=read()
+    const submit=form.querySelector('button[type=submit],button.green')
+    if (submit.disabled) return
+    submit.disabled=true
+    send({type:'newGame',...stamp(),rules},()=>$('dialog').close(),()=>{submit.disabled=false})
   }
 }
 $('info').onclick=()=>{
@@ -765,23 +788,127 @@ $('info').onclick=()=>{
     '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><p><small>早押し・正解・誤答の効果音　<a href="https://otologic.jp/" target="_blank" rel="noopener">OtoLogic</a>　チャット　<a href="https://bigsoundbank.com/" target="_blank" rel="noopener">BigSoundBank</a></small></p><h3>履歴</h3>'+
     state.history.map(h=>'<p>第'+h.q+'問　'+esc(h.text)+'</p>').join(''))
 }
+$('undo').onclick=()=>{
+  if (state.undoLabel) command('undo')
+}
+$('editQuestion').onclick=()=>{
+  const max=state.rules.limit || 9999
+  const {version,match}=state
+  modal('問題番号を変更',`<form id="changeNumber">
+    ${number('currentQ','現在の問題番号',state.q,1,max)}
+    <small>得点・押し順・残りの休みはそのままです。${state.rules.limit?'上限は第'+max+'問です。':''}</small>
+    <button class="green full">変更する</button></form>`)
+  $('currentQ').select()
+  $('changeNumber').onsubmit=e=>{
+    e.preventDefault()
+    command('setQuestion',{q:$('currentQ').valueAsNumber,version,match},()=>$('dialog').close())
+  }
+}
 $('manage').onclick=()=>{
-  modal('司会交代・手動勝ち抜け',state.members.filter(v=>v.player||v.id===1).map(v=>
-    '<div class="bar"><b>'+esc(v.name)+'</b>'+
-    (v.online && v.id!==me?'<button data-type="transfer" data-id="'+v.id+'">司会を渡す</button>':'')+
-    (v.player && v.stats && !(state.board && state.phase==='open') && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+'</div>').join(''))
+  const rows=state.members.filter(v=>v.id!==me).map(v=>
+    '<div class="manageRow"><div><b>'+esc(v.name)+'</b><small>'+(v.player?'プレイヤー':'観戦者')+(v.online?'':'・切断中')+'</small></div><div class="row">'+
+    (v.online && (v.player || v.id===1)?'<button data-type="transfer" data-id="'+v.id+'">司会を渡す</button>':'')+
+    (v.player && v.stats && state.phase!=='finished' && !(state.board && state.phase==='open') && !v.stats.rank && !v.stats.out?'<button data-type="win" data-id="'+v.id+'">勝ち抜け</button>':'')+
+    (v.online?'<button class="red" data-type="kick" data-id="'+v.id+'">キック</button>':'')+'</div></div>')
+  modal('参加者管理','<div id="management">'+(rows.join('') || 'ほかの参加者はいません。')+'</div>')
   $('content').onclick=e=>{
     const b=e.target.closest('[data-type]')
-    if (b && confirm(person(+b.dataset.id).name+' に「'+b.textContent+'」を適用しますか？')) {
-      command(b.dataset.type,{id:+b.dataset.id},()=>$('dialog').close())
-    }
+    if (!b) return
+    const v=person(+b.dataset.id)
+    if (!v) return notify('すでに退出しています。')
+    const prompt=b.dataset.type==='kick' ? v.name+'さんを退出させますか？ 試合の記録から外れ、Undo履歴も消去されます。' :
+      v.name+'さんに「'+b.textContent+'」を適用しますか？'
+    if (confirm(prompt)) command(b.dataset.type,{id:v.id},()=>$('dialog').close())
   }
 }
 
-
-
-
-
-
-
-
+function voicePlayers() {
+  return state.members.filter(v=>v.player && v.online && v.mode==='voice' && v.stats && !v.stats.out && !v.stats.rank)
+}
+function refreshDrawList() {
+  if (!host()) return $('dialog').close()
+  const list=$('drawList'), players=voicePlayers()
+  const signature=JSON.stringify(players.map(v=>[v.id,v.name]))
+  if (list.dataset.signature===signature) return
+  list.dataset.signature=signature
+  list.innerHTML=players.map(v=>`<label><input type="checkbox" value="${v.id}" ${excluded.has(v.id)?'':'checked'}>${esc(v.name)}</label>`).join('') ||
+    '<small>オンラインの発声解答者がいません。</small>'
+  updateDraw()
+}
+function updateDraw() {
+  const ids=voicePlayers().filter(v=>!excluded.has(v.id)).map(v=>v.id)
+  const wheel=$('wheel')
+  const signature=JSON.stringify(ids)
+  if (wheel.dataset.ids!==signature && !$('drawOptions').disabled) {
+    for (const animation of wheel.getAnimations()) animation.cancel()
+    $('drawWinner').textContent='未抽選'
+  }
+  wheel.dataset.ids=signature
+  const colors=['#087963','#efb344','#4578bc','#ec7862','#603e8c']
+  const size=360/Math.max(1,ids.length)
+  for (const box of $('drawList').querySelectorAll('input')) {
+    const i=ids.indexOf(+box.value)
+    box.style.accentColor=i<0?'':colors[i%colors.length]
+  }
+  wheel.innerHTML=ids.length<=10 ? ids.map((id,i)=>
+    `<span style="transform:rotate(${size*(i+0.5)}deg) translateY(-31px) rotate(${-size*(i+0.5)}deg)">${esc(Array.from(person(id).name)[0])}</span>`).join('') : ''
+  wheel.style.background=ids.length?'conic-gradient('+ids.map((id,i)=>colors[i%colors.length]+' '+i*size+'deg '+(i+1)*size+'deg').join(',')+')':'#b9c8c5'
+  $('spin').textContent=ids.length+'人から抽選'
+  $('spin').disabled=!ids.length
+}
+function showDraw({name,id}) {
+  if (!state) return
+  const wheel=$('wheel'), result=$('drawWinner')
+  if (!wheel) {
+    if (!$('dialog').open) notify('ルーレット　'+name+'さん')
+    return
+  }
+  const ids=JSON.parse(wheel.dataset.ids)
+  if (!ids.includes(id)) {
+    result.textContent=name+'さん'
+    $('drawOptions').disabled=false
+    return
+  }
+  const angle=360*5-(ids.indexOf(id)+0.5)*360/Math.max(1,ids.length)
+  result.textContent='抽選中…'
+  const spin=wheel.animate([{transform:'rotate(0deg)'},{transform:'rotate('+angle+'deg)'}],
+    {duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:1500,easing:'cubic-bezier(.12,.6,.2,1)',fill:'forwards'})
+  spin.onfinish=()=>{
+    result.textContent=name+'さん'
+    if (wheel.isConnected) {
+      $('drawOptions').disabled=false
+      updateDraw()
+    }
+  }
+}
+$('roulette').onclick=()=>{
+  modal('発声解答ルーレット',`
+    <div class="drawPanel"><div class="wheelBox"><div id="wheel"></div></div>
+      <div><small>抽選結果</small><strong id="drawWinner" role="status">未抽選</strong></div>
+    </div>
+    <fieldset id="drawOptions">
+      <div class="bar"><b>抽選に含める人</b><button id="includeAll">全員選択</button></div>
+      <small>チェックを外すと除外できます。結果は全員に表示されます。</small>
+      <div id="drawList"></div>
+      <button class="green full" id="spin"></button>
+    </fieldset>`)
+  refreshDrawList()
+  $('drawList').onchange=e=>{
+    const id=+e.target.value
+    if (e.target.checked) excluded.delete(id)
+    else excluded.add(id)
+    updateDraw()
+  }
+  $('includeAll').onclick=()=>{
+    excluded.clear()
+    delete $('drawList').dataset.signature
+    refreshDrawList()
+  }
+  $('spin').onclick=()=>{
+    const options=$('drawOptions')
+    options.disabled=true
+    send({type:'draw',...stamp(),ids:JSON.parse($('wheel').dataset.ids)},null,success=>{
+      if (!success) options.disabled=false
+    })
+  }
+}

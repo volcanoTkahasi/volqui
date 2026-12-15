@@ -83,13 +83,20 @@ export function createApp() {
         const current = arena.connections.get(socket.id)?.room
         if (current?.game.expire(now)) broadcast(current,'end')
         // 押下判定の前に非同期の処理を挟まない。受信順のまま配列に追加する。
-        const {room,sound} = arena.act(socket.id,data,now)
+        const {room,sound,kicked,draw,won} = arena.act(socket.id,data,now)
+        if (kicked) {
+          const peer=io.sockets.sockets.get(kicked)
+          peer?.leave(channel(room))
+          peer?.emit('kicked',room.id)
+        }
         if (data.type==='role') room.visibilityDirty=true
         if (data.type==='buzz') queueBuzz(room)
         else if (data.type==='chat') io.to(channel(room)).emit('chatLine',room.messages.at(-1))
         else if (['submitBoard','reveal','mark'].includes(data.type)) {
           io.to(channel(room)).emit('boardState',room.game.boardView(),data.type==='mark'?data.mark:null)
         } else broadcast(room,sound)
+        if (won) io.to(channel(room)).emit('victory',sound==='yes' || sound==='no')
+        if (draw) io.to(channel(room)).emit('drawResult',draw)
         ack({ok:true})
       } catch (err) {
         ack({retry:err.code==='RESUME_BUSY',error:err.message || '操作できませんでした。'})

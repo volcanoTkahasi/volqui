@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#087763">
   <title>ボルクイ ｜ オンライン早押しクイズ</title>
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css?v=host1">
   <script defer src="/socket.io/socket.io.js"></script>
-  <script type="module" src="/app.js?v=se2"></script>
+  <script type="module" src="/app.js?v=host1"></script>
 </head>
 <body>
 <header><nav>
@@ -87,7 +87,7 @@
         <div id="hostPanel" hidden>
           <button class="full" id="startBoard" hidden>この問題をボードにする</button>
           <div id="targetWrap" hidden><label>攻撃相手<select id="target"></select></label></div>
-          <button class="full green" id="startRound" hidden>試合開始</button>
+          <button class="full green" id="startRound" hidden>次のボード</button>
           <div class="controls">
             <button data-cmd="yes" class="red">○ 正解</button>
             <button data-cmd="no" class="blue">× 誤答</button>
@@ -96,6 +96,9 @@
           <div class="row tools">
             <button id="toggleTime">タイマー開始</button>
             <button id="rewind">時間を戻す</button>
+            <button id="undo" disabled>↶ Undo</button>
+            <button id="editQuestion">問題番号</button>
+            <button id="roulette">ルーレット</button>
             <button id="newGame">試合設定</button>
           </div>
         </div>
@@ -111,7 +114,7 @@
         </form>
       </div>
       <section class="box players">
-        <div class="bar"><h2 id="rosterTitle">参加者</h2><button id="manage">司会交代・勝ち抜け</button></div>
+        <div class="bar"><h2 id="rosterTitle">参加者</h2><button id="manage">参加者管理</button></div>
         <div id="roster"></div><p id="watchers"></p>
       </section>
     </div>

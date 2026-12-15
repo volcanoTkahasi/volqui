@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#087763">
   <title>ボルクイ ｜ オンライン早押しクイズ</title>
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css?v=host1">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css?v=melon1">
   <script defer src="/socket.io/socket.io.js"></script>
-  <script type="module" src="/app.js?v=host1"></script>
+  <script type="module" src="/app.js?v=melon1"></script>
 </head>
 <body>
 <header><nav>
@@ -65,6 +65,7 @@
         <div class="bar">
           <strong id="question"></strong>
           <button id="info" class="tag"></button>
+          <button id="results" class="tag" hidden>結果</button>
           <strong id="clock">03:00</strong>
         </div>
         <progress id="progress" hidden></progress>
@@ -83,10 +84,13 @@
             <small id="boardHelp"></small>
           </div>
         </section>
+        <section id="targetWrap" hidden aria-labelledby="targetPrompt" tabindex="-1">
+          <strong id="targetPrompt">ライフを減らす相手を選んでください</strong>
+          <div id="targets"></div>
+        </section>
         <button id="push"><b>PUSH !</b><span id="pushHint"></span></button>
         <div id="hostPanel" hidden>
           <button class="full" id="startBoard" hidden>この問題をボードにする</button>
-          <div id="targetWrap" hidden><label>攻撃相手<select id="target"></select></label></div>
           <button class="full green" id="startRound" hidden>次のボード</button>
           <div class="controls">
             <button data-cmd="yes" class="red">○ 正解</button>
@@ -99,7 +103,7 @@
             <button id="undo" disabled>↶ Undo</button>
             <button id="editQuestion">問題番号</button>
             <button id="roulette">ルーレット</button>
-            <button id="newGame">試合設定</button>
+            <button id="newGame">ルール設定</button>
           </div>
         </div>
         <div class="queue" id="queue"></div>

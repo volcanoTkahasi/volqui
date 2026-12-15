@@ -36,12 +36,11 @@ function switchRole(r,m,player) {
   const p=g.byId(m.id)
   if (player) check(r.members.filter(v=>v.player).length<60,'プレイヤーは60人までです。')
   if (player && !p) {
-    if (g.phase!=='finished' && g.players.length<60) {
-      if (m.saved) {
-        g.players.push({...m.saved,team:Math.floor(g.players.length/5)})
-        delete m.saved
-      } else g.add(m.id)
-    }
+    check(g.players.length<60,'プレイヤーは60人までです。')
+    if (m.saved) {
+      g.players.push({...m.saved,team:Math.floor(g.players.length/5)})
+      delete m.saved
+    } else g.add(m.id)
   } else if (!player && p) {
     g.disconnect(m.id)
     if (!g.q && g.phase==='waiting' && !p.rank && !p.out) {
@@ -58,6 +57,27 @@ function openFirstQuestion(room,now) {
   if (g.phase!=='waiting' || g.startIssue) return
   g.reset(now)
   room.roundKey=ticket()
+}
+function advanceQuestion(r,now) {
+  const g=r.game
+  if (g.phase!=='closed') return
+  const previousOrder=g.order
+  g.reset(now)
+  g.previousOrder=previousOrder
+  r.roundKey=ticket()
+}
+function targets(r) {
+  return r.members.filter(v=>v.sid && v.player && r.game.canTarget(v.id)).map(v=>v.id)
+}
+function settleSelection(r,now) {
+  const g=r.game
+  if (g.phase!=='selecting') return
+  if (r.members.some(v=>v.id===g.chooser && v.sid && v.player) && targets(r).length) return
+  const message='相手を選べないため、ライフを変更せずに次の問題へ進みます'
+  g.log(message)
+  announce(r,'第'+g.q+'問　'+message)
+  g.chooseTarget(null)
+  advanceQuestion(r,now)
 }
 const undoLabels=new Map(Object.entries({
   yes:'正解',no:'誤答',skip:'スルー',adjust:'得点修正',wrong:'誤答数修正',
@@ -166,7 +186,6 @@ export class Arena {
         check(room.members.length < 100,'ルームが満員です。')
         if (player) {
           check(room.game.players.length < 60 && room.members.filter(v=>v.player).length < 60,'プレイヤーは60人までです。')
-          check(room.game.phase !== 'finished','試合終了後は観戦を選んでください。')
         }
         m = {id:room.nextId++, ...info, player, sid:null}
         room.members.push(m)
@@ -183,10 +202,11 @@ export class Arena {
     else announce(room,m.name+'さんが'+(m.player?'プレイヤー':'観戦者')+'として'+(returning?'復帰':'入室')+'しました')
     room.emptyAt = null
     elect(room,now)
-    if (m.player && room.game.phase!=='finished' && !room.game.byId(m.id) && room.game.players.length<60) {
+    if (m.player && !room.game.byId(m.id) && room.game.players.length<60) {
       room.game.add(m.id)
     }
     if (m.player) openFirstQuestion(room,now)
+    settleSelection(room,now)
     this.connections.set(sid,{room,m})
     this.rooms.set(id,room)
     return {room,m}
@@ -213,6 +233,7 @@ export class Arena {
     }
     if (!r.members.some(v => v.sid)) r.emptyAt = now
     elect(r,now)
+    settleSelection(r,now)
     return r
   }
   tick(now = Date.now()) {
@@ -223,7 +244,10 @@ export class Arena {
         continue
       }
       const ended = r.game.expire(now)
-      if (elect(r,now) || ended) changed.push({room:r,sound:ended ? 'end' : null})
+      if (elect(r,now) || ended) {
+        settleSelection(r,now)
+        changed.push({room:r,sound:ended ? 'end' : null})
+      }
     }
     return changed
   }
@@ -241,7 +265,7 @@ export class Arena {
       if (m.player!==d.player) {
         switchRole(r,m,d.player)
         openFirstQuestion(r,now)
-        announce(r,m.name+'さんが'+(m.player?(g.byId(m.id)?'プレイヤーに移りました':'次の試合から参加します'):'観戦に移りました'))
+        announce(r,m.name+'さんが'+(m.player?'プレイヤーに移りました':'観戦に移りました'))
       }
     } else if (d.type === 'profile') {
       const info = profile(d)
@@ -254,19 +278,36 @@ export class Arena {
       r.messages.push({id:++r.counter,time:Date.now(),name:m.name,color:m.color,text:msg,answer:answer ? g.q : 0,
         version:g.version,match:r.match,sender:m.id})
       if (r.messages.length > 60) r.messages.shift()
+    } else if (d.type==='chooseTarget') {
+      check(d.match===r.match && d.version===g.version && d.roundKey===r.roundKey,'問題が変わりました。')
+      check(m.player && m.id===g.chooser,'正解者だけが相手を選べます。')
+      check(targets(r).includes(d.id),'相手を選び直してください。')
+      const life=g.byId(d.id).score
+      g.chooseTarget(d.id)
+      const message=m.name+'さんが'+target.name+'さんを選択　ライフ '+life+' → '+g.byId(d.id).score
+      g.log(message)
+      announce(r,'第'+g.q+'問　'+message)
+      advanceQuestion(r,now)
     } else if (d.type==='submitBoard') {
       check(d.match===r.match && d.version===g.version && d.roundKey===r.roundKey,'問題が変わりました。')
       check(g.board && !g.board.locked && g.phase==='open','受付は終了しました。')
       check(m.player && g.eligible(g.byId(m.id)),'解答できません。')
       g.board.answers.set(m.id,{text:text(d.text,120,'ボード解答'),revealed:false,mark:null})
     } else if (d.type === 'buzz') {
-      check(m.player && d.match === r.match,'この試合では押せません。')
+      check(m.player && d.match === r.match,'今は押せません。')
       check(r.roundKey && d.roundKey===r.roundKey,'受付が変わりました。')
       g.buzz(m.id,d.version,now)
       sound = 'buzz'
     } else {
       check(m.id === r.host,'司会者だけが操作できます。')
-      check(d.match === r.match,'試合が変わりました。')
+      check(d.match === r.match,'ルールが変わりました。')
+      if (['yes','no'].includes(d.type) && d.answer==null && g.first==null) {
+        check(d.version===g.version,'問題が変わりました。')
+        return {room:r,sound:d.type}
+      }
+      if (g.phase==='selecting') {
+        check(['undo','kick','transfer','newGame','draw'].includes(d.type),'正解者が相手を選択中です。')
+      }
       if (g.board && g.phase==='open') check(!['win','wrong','adjust','skip'].includes(d.type),'ボードの判定を先に確定してください。')
       if (undoLabels.has(d.type) && g.q) {
         before={type:d.type,label:undoLabels.get(d.type),game:structuredClone(g),round:r.roundKey,at:now}
@@ -287,6 +328,7 @@ export class Arena {
       } else if (d.type === 'transfer') {
         check(target?.sid && target !== m && (target.player || target.id === 1),'オンラインのプレイヤーか作成者を選んでください。')
         if (!target.player) check(r.members.filter(v=>v.player).length<60,'プレイヤーは60人までです。')
+        check(!g.q || g.byId(m.id) || g.players.length<60,'プレイヤーは60人までです。')
         switchRole(r,target,false)
         switchRole(r,m,true)
         r.host = target.id
@@ -305,27 +347,27 @@ export class Arena {
         r.undo=[]
         r.roundKey=null
         openFirstQuestion(r,now)
-        announce(r,m.name+'さんが試合設定を変更しました（第'+r.match+'試合）')
+        announce(r,m.name+'さんがルールを変更しました')
       } else if (d.type === 'timer') {
         check(g.phase!=='waiting','プレイヤーの参加を待ってください。')
         g.timer(d.action,now)
       } else if (d.type==='wrong') {
-        g.adjustWrong(d.id,d.delta,now)
+        g.adjustWrong(d.id,d.delta)
         g.log(target.name+' の誤答数を手動変更 '+(d.delta>0?'+1':'−1'))
       } else if (d.type === 'adjust') {
         g.adjust(d.id,d.delta)
         g.log(target.name+' の得点を手動変更 '+(d.delta > 0 ? '+1' : '−1'))
       } else if (d.type === 'win') {
         const p = g.byId(d.id)
-        check(p && !p.rank && !p.out && g.phase !== 'finished','勝ち抜けにできません。')
+        check(p && !p.rank && !p.out,'勝ち抜けにできません。')
         g.win(p)
-        g.finish(now)
+        g.recordWins()
         g.log(target.name+' 手動勝ち抜け')
         announce(r,target.name+'さんが手動判定で勝ち抜けました')
       } else {
         check(g.version === d.version,'問題が変わりました。')
         if (['reveal','mark','commit'].includes(d.type)) {
-          g.boardAction(d,now)
+          g.boardAction(d)
           if (d.type==='commit') {
             const summary=[...g.board.answers].map(([id,row])=>r.members.find(v=>v.id===id).name+(row.mark==='yes'?'○':'×')).join('、') || '提出なし'
             g.log('ボード　'+summary)
@@ -341,27 +383,20 @@ export class Arena {
           if (d.type === 'skip') {
             g.log('スルー')
             announce(r,'第'+g.q+'問　スルー')
-            g.close(now)
+            g.close()
           } else {
             check(['yes','no'].includes(d.type) && g.first != null && d.answer === g.first,'解答者が変わりました。')
             const name = r.members.find(v => v.id === g.first).name
-            g.judge(d.type === 'yes',d.id,now)
+            g.judge(d.type === 'yes')
             g.log(name+(d.type === 'yes' ? ' ○' : ' ×'))
             announce(r,'第'+g.q+'問　'+name+'さん　'+(d.type==='yes'?'○ 正解':'× 誤答'))
             sound = d.type
           }
-          // 早押しの問題が終了したときだけ、次問の受付を開く。
-          if (g.phase==='closed') {
-            const paused = g.c.r===3 && !g.deadline
-            const previousOrder=g.order
-            g.reset(now)
-            g.previousOrder=previousOrder
-            if (paused) g.pause(now)
-            r.roundKey = ticket()
-          }
+          advanceQuestion(r,now)
         }
       }
     }
+    settleSelection(r,now)
     if (d.type==='wrong' || d.type==='adjust') announce(r,'【司会】'+m.name+'　'+g.history[0].text)
     if (before) {
       r.undo.push(before)
@@ -379,15 +414,15 @@ export class Arena {
   }
   snapshot(r, now = Date.now()) {
     const g = r.game
-    const ranks = g.limitRanks()
     const members = r.members.map(({id,name,mode,player,color,flavor,sid}) => {
       const p = g.byId(id)
       return {id,name,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
-        limitRank:ranks.get(id),stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
+        stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
     })
     return {undoLabel:r.undo.at(-1)?.label,waiting:g.phase==='waiting'?g.startIssue:'',
       previousOrder:g.previousOrder,board:g.boardView(),room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
-      roundKey:g.phase==='open'?r.roundKey:null,limitReached:!!g.limitReached,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
+      chooser:g.chooser,targets:g.chooser?targets(r):[],results:g.results,
+      roundKey:g.phase==='open' || g.chooser?r.roundKey:null,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,
       history:g.history,left:g.remaining(now),running:!!g.deadline}
   }
 }

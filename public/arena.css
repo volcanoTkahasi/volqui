@@ -140,3 +140,14 @@ body:has(#game:not([hidden])) #notice {position:fixed;top:58px;left:50%;transfor
 #drawList label {display:flex;align-items:center;gap:10px;padding:9px 8px;border-bottom:1px solid var(--line);margin:0;cursor:pointer}
 #drawList input {width:18px;height:18px;margin:0;padding:0;flex:none}
 #drawList label:has(:not(:checked)) {color:#64787e;font-weight:400}
+
+/* メロンパンの正解者にだけ表示する選択欄 */
+#targetWrap {max-width:690px;margin:10px auto;padding:12px;border-radius:10px;background:#e5f5f1;color:#10594c;text-align:center}
+#targetWrap:focus {outline:2px solid #188576}
+#targets {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px;margin-top:10px;max-height:30dvh;overflow:auto}
+#targets button {padding:10px 6px;overflow-wrap:anywhere;border-color:#86c5b8}
+#targets button:hover {background:#f3fcfa;border-color:#188576}
+#targets small {display:block;font-size:14px;color:#245d54}
+.controls:has([data-cmd="skip"][hidden]) {grid-template-columns:1fr 1fr}
+.resultRow {display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.resultRow span {font-variant-numeric:tabular-nums}

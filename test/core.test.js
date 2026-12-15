@@ -92,7 +92,7 @@ test('リセット受付、同時刻の受信順、誤答の繰り上げ、二�
   assert.equal(g.phase,'open')
   assert.equal(g.q,3)
 })
-test('スルーは無音で次問に進み、限定最終問で終了する',()=>{
+test('スルーは無音で限定問題数に達しても次問に進む',()=>{
   const {r,act}=setup()
   act('H','newGame',{rules:{limit:2}})
   act('H','reset')
@@ -101,8 +101,9 @@ test('スルーは無音で次問に進み、限定最終問で終了する',()=
   assert.notEqual(r.roundKey,roundKey)
   assert.throws(()=>act('A','buzz',{roundKey}),/受付/)
   assert.equal(act('H','skip').sound,undefined)
-  assert.equal(r.game.phase,'finished')
-  assert.equal(r.game.q,2)
+  assert.equal(r.game.phase,'open')
+  assert.equal(r.game.q,3)
+  assert.equal(r.game.results.limit.q,2)
 })
 test('改名と色、チャット解答、得点調整、同名復帰、次点への移動',()=>{
   const {a,r,join,act,x,y}=setup()
@@ -156,11 +157,12 @@ function game(r,opts={}) {
 function answer(g,id,yes,target) {
   if(g.phase!=='open')g.reset(100)
   g.buzz(id,g.version,110)
-  g.judge(yes,target,120)
+  g.judge(yes)
+  if (g.chooser) g.chooseTarget(target)
 }
 for(let r=0;r<rules.length;r++)test('ルール '+rules[r][0],()=>{
   const g=game(r,r===15?{l:100}:{})
-  for(let i=0;i<220 && g.phase!=='finished';i++){
+  for(let i=0;i<220 && !g.winners.length;i++){
     const id=r===17?i%5+1:1
     const target=g.players.find(p=>p.id!==id&&!p.out)?.id
     if (r===19) {
@@ -175,7 +177,10 @@ for(let r=0;r<rules.length;r++)test('ルール '+rules[r][0],()=>{
     assert.equal(g.byId(1).score,220)
     assert(!g.expire(180099)); assert(g.expire(180100))
   }else assert.equal(g.byId(1).rank,1)
-  assert.equal(g.phase,'finished')
+  assert.equal(g.phase,'closed')
+  assert.ok(r===3?g.results.time:g.results.win)
+  g.reset(180110)
+  assert.equal(g.phase,'open')
 })
 test('休み問題数、連答、Swedish指定ペナルティ、Time Race一時停止',()=>{
   let g=game(1,{m:2,single:false})
@@ -195,10 +200,11 @@ test('AQL、コバンザメ、ライフ制の例外',()=>{
   let g=game(17)
   answer(g,1,false);g.close(200);answer(g,1,false)
   assert(g.byId(1).lock);answer(g,6,false);assert(!g.byId(1).lock)
-  g=game(16);g.reset(0);g.buzz(1,g.version,10);g.buzz(2,g.version,11);g.judge(true,null,20)
+  g=game(16);g.reset(0);g.buzz(1,g.version,10);g.buzz(2,g.version,11);g.judge(true)
   assert.equal(g.byId(2).score,1)
   g=game(13);g.reset(0);g.buzz(1,g.version,10)
-  assert.throws(()=>g.judge(true,1,20)); assert.equal(g.byId(1).correct,0)
+  g.judge(true)
+  assert.throws(()=>g.chooseTarget(1)); assert.equal(g.byId(1).correct,1)
 })
 
 
@@ -235,9 +241,13 @@ test('7○3×・限定30問は最終問の判定後に正解数、次に誤答�
   answer(g,3,false)
   assert.equal(g.phase,'open')
   answer(g,4,true)
-  assert.equal(g.phase,'finished')
-  assert.deepEqual([1,2,3,4].map(id=>g.limitRanks().get(id)),[3,1,4,1])
-  assert.throws(()=>g.reset(500))
+  assert.equal(g.phase,'closed')
+  const ranks=()=>[1,2,3,4].map(id=>g.results.limit.rows.find(v=>v.id===id).rank)
+  assert.deepEqual(ranks(),[3,1,4,1])
+  answer(g,3,true)
+  answer(g,3,true)
+  assert.equal(g.q,32)
+  assert.deepEqual(ranks(),[3,1,4,1])
 })
 test('勝ち抜けと失格は限定終了時にも維持し、同順位も選択可能',()=>{
   const g=game(0,{w:2,limit:11,fewerWrong:false})
@@ -246,9 +256,9 @@ test('勝ち抜けと失格は限定終了時にも維持し、同順位も選�
   answer(g,3,false);g.close(160)
   assert.equal(g.byId(1).rank,1)
   assert.equal(g.byId(2).out,true)
-  assert.deepEqual([...g.limitRanks()],[[3,2],[4,2]])
+  assert.deepEqual(g.results.limit.rows.map(v=>[v.id,v.rank]),[[1,1],[3,2],[4,2],[2,undefined]])
 })
-test('初期設定のタイマーはオフで、試合設定からオンにできる',()=>{
+test('初期設定のタイマーはオフで、ルール設定からオンにできる',()=>{
   const {r,act}=setup()
   assert.equal(r.game.c.timerEnabled,false)
   assert.throws(()=>act('H','timer',{action:'start'}),/オフ/)
@@ -256,24 +266,25 @@ test('初期設定のタイマーはオフで、試合設定からオンにで�
   act('H','timer',{action:'start'},500)
   assert.equal(r.game.deadline,60500)
 })
-test('タイマーオフ・Time Race必須・上限でのタイマー停止',()=>{
+test('タイマーオフ・Time Race必須・限定問題数の後も計測を続ける',()=>{
   const g=game(0,{timerEnabled:false})
   assert.throws(()=>g.timer('start',10))
   for(let i=0;i<31;i++){g.reset(100);g.close(120)}
   assert.equal(g.phase,'closed')
   const race=game(3,{timerEnabled:false,limit:1})
   race.reset(100);assert.ok(race.deadline)
-  race.close(150);assert.equal(race.deadline,0)
-  assert.equal(race.phase,'finished')
+  race.close();assert.ok(race.deadline)
+  race.reset(200)
+  assert.ok(race.can(1))
 })
 test('AQLはチーム単位で限定順位を計算',()=>{
   const g=game(17,{limit:1})
   answer(g,6,true)
-  assert.equal(g.limitRanks().get(10),1)
-  assert.equal(g.limitRanks().get(1),2)
+  assert.equal(g.results.limit.rows.find(v=>v.id===10).rank,1)
+  assert.equal(g.results.limit.rows.find(v=>v.id===1).rank,2)
 })
 
-test('正解時の自動受付は前の入力を拒否し、最終問では終了する',()=>{
+test('正解時の自動受付は前の入力を拒否し、限定問題数の後も続く',()=>{
   const {act,r}=setup()
   act('H','newGame',{rules:{limit:2}})
   act('H','reset')
@@ -284,8 +295,9 @@ test('正解時の自動受付は前の入力を拒否し、最終問では終�
   assert.throws(()=>act('B','buzz',{roundKey}),/受付/)
   act('B','buzz')
   act('H','yes')
-  assert.equal(r.game.phase,'finished')
-  assert.equal(r.game.q,2)
+  assert.equal(r.game.phase,'open')
+  assert.equal(r.game.q,3)
+  assert.equal(r.game.results.limit.q,2)
   assert.equal(r.game.history[0].q,2)
 })
 test('フレーバーの変更・文字数・削除と再接続',()=>{
@@ -408,7 +420,9 @@ test('ボードは未公開の本文を配信せず、最初の公開で締切�
   assert.equal(r.game.byId(x.id).wrong,0)
   assert.equal(r.game.byId(y.id).wrong,1)
   assert.ok(r.game.byId(y.id).out)
-  assert.equal(r.game.phase,'finished')
+  assert.equal(r.game.phase,'closed')
+  act('H','reset')
+  assert.equal(r.game.q,2)
 })
 test('早押しとボードで得点を共有し、同じ問での勝ち抜けは同順位',()=>{
   const {r,act,x,y}=setup()
@@ -460,7 +474,7 @@ test('変更したルールの必要人数がそろい次第、手動操作な�
   assert.ok(r.game.can(join('C').m.id))
   assert.equal(key,r.roundKey)
 })
-test('AQL、駅伝、ライフ制も試合中に入室・観戦から参加できる',()=>{
+test('AQL、駅伝、ライフ制も途中で入室・観戦から参加できる',()=>{
   for (const rule of [12,13,17,18]) {
     const {r,act,join,watch}=setup()
     act('H','newGame',{rules:{r:rule}})
@@ -492,14 +506,16 @@ test('問題番号の編集とUndoは残りの休みを維持して上限を守�
   assert.equal(r.game.first,x.id)
   assert.equal(r.game.byId(x.id).wrong,0)
 })
-test('勝ち抜け後のUndoは試合・押し順を復元し、途中参加と切断を反映する',()=>{
+test('勝ち抜け後のUndoは得点・押し順を復元し、途中参加と切断を反映する',()=>{
   const {a,r,act,join,x,y}=setup()
   act('H','newGame',{rules:{n:1}})
   act('A','buzz');act('B','buzz')
   const key=r.roundKey
   assert.ok(act('H','yes').won)
-  assert.equal(r.game.phase,'finished')
+  assert.equal(r.game.phase,'open')
+  assert.ok(r.game.results.win)
   assert.equal(act('H','undo').won,false)
+  assert.deepEqual(r.game.results,{})
   assert.equal(r.game.first,x.id)
   assert.notEqual(r.roundKey,key)
   assert.equal(r.game.byId(x.id).score,0)
@@ -567,7 +583,7 @@ test('人数待ちの切断を人数に含めず、復帰で自動開始する',
   assert.equal(r.game.phase,'open')
   assert.equal(r.game.can(x.id),true)
 })
-test('得点修正を連続でUndoしても押し順を消さず、試合変更で履歴を消す',()=>{
+test('得点修正を連続でUndoしても押し順を消さず、ルール変更で履歴を消す',()=>{
   const {act,x,y,r}=setup()
   act('H','adjust',{id:y.id,delta:1})
   act('H','adjust',{id:y.id,delta:1})
@@ -580,4 +596,149 @@ test('得点修正を連続でUndoしても押し順を消さず、試合変更�
   act('H','newGame',{rules:{r:3}})
   assert.ok(r.game.deadline)
   assert.throws(()=>act('H','undo'))
+})
+
+test('解答者なしの○×は全段階でSEだけ。得点・問題番号・履歴は変えない',()=>{
+  const {r,act}=setup()
+  function soundOnly() {
+    const before=structuredClone(r)
+    for (const type of ['yes','no']) {
+      assert.equal(act('H',type).sound,type)
+      assert.throws(()=>act('A',type),/司会/)
+    }
+    assert.deepEqual(structuredClone(r),before)
+  }
+  soundOnly()
+  act('H','newGame',{rules:{r:17}})
+  assert.equal(r.game.phase,'waiting')
+  soundOnly()
+  act('H','newGame',{rules:{r:19}})
+  act('A','submitBoard',{text:'東京'})
+  soundOnly()
+  act('H','reveal')
+  soundOnly()
+  act('H','mark',{id:r.game.players[0].id,mark:'yes'})
+  act('H','commit')
+  soundOnly()
+  act('H','newGame',{rules:{r:13}})
+  act('A','buzz')
+  assert.throws(()=>act('H','yes',{answer:null}))
+  act('H','yes')
+  soundOnly()
+})
+test('メロンパンの正解SEは選択前。正解者だけが有効な相手を1人選び、Undoで正解前に戻す',()=>{
+  const {a,r,x,y,z,watch,h,act,join}=setup()
+  act('H','newGame',{rules:{r:13,n:4,m:3,limit:1}})
+  act('A','buzz')
+  act('B','buzz')
+  const {roundKey}=r
+  assert.equal(act('H','yes',{id:y.id}).sound,'yes')
+  assert.equal(r.game.phase,'selecting')
+  assert.equal(r.game.q,1)
+  assert.equal(r.game.first,null)
+  assert.equal(r.game.byId(x.id).correct,1)
+  assert.equal(r.game.byId(y.id).score,4)
+  assert.equal(r.game.results.limit,undefined)
+  assert.equal(a.snapshot(r).chooser,x.id)
+  assert.deepEqual(a.snapshot(r).targets,[y.id,z.id])
+  assert.throws(()=>act('C','buzz'))
+  for(const type of ['reset','skip','adjust','win']) assert.throws(()=>act('H',type,{id:y.id,delta:1}))
+  for(const sid of ['H','B','W']) assert.throws(()=>act(sid,'chooseTarget',{id:z.id}))
+  for(const id of [x.id,h.id,watch.id,99,null]) assert.throws(()=>act('A','chooseTarget',{id}))
+  const late=join('D','新規')
+  assert.equal(r.game.can(late.id),false)
+  act('C','role',{player:false})
+  assert.deepEqual(a.snapshot(r).targets,[y.id,late.id])
+  assert.throws(()=>act('A','chooseTarget',{id:z.id}))
+  assert.equal(act('A','chooseTarget',{id:y.id}).sound,undefined)
+  assert.equal(r.game.byId(y.id).score,1)
+  assert.equal(r.game.results.limit.rows.find(v=>v.id===y.id).score,1)
+  assert.equal(r.game.byId(z.id).score,4)
+  assert.equal(r.game.q,2)
+  assert.ok(r.game.can(late.id))
+  assert.throws(()=>act('A','chooseTarget',{id:y.id}))
+  assert.equal(r.undo.length,1)
+  act('H','undo')
+  assert.equal(r.game.first,x.id)
+  assert.equal(r.game.byId(x.id).correct,0)
+  assert.equal(r.game.byId(y.id).score,4)
+  assert.deepEqual(r.game.results,{})
+  act('H','yes')
+  assert.throws(()=>act('A','chooseTarget',{id:y.id,roundKey}))
+  act('H','undo')
+  assert.equal(r.game.first,x.id)
+  assert.equal(act('H','no').sound,'no')
+  assert.equal(r.game.byId(x.id).score,2)
+  assert.equal(r.game.q,2)
+})
+test('正解者または最後の相手がいなくなっても選択待ちが残らない',()=>{
+  for(const exit of ['leave','role','kick','transfer','targets']) {
+    const {r,a,act,x,y}=setup()
+    act('H','newGame',{rules:{r:13}})
+    act('A','buzz')
+    act('H','yes')
+    if (exit==='leave') a.leave('A')
+    else if (exit==='role') act('A','role',{player:false})
+    else if (exit==='targets') { a.leave('B'); a.leave('C') }
+    else act('H',exit,{id:x.id})
+    assert.equal(r.game.phase,'open')
+    assert.equal(r.game.q,2)
+    assert.equal(r.game.chooser,undefined)
+    assert.equal(r.game.byId(y.id).score,5)
+  }
+})
+test('勝ち抜け人数と限定問題数に達した後も新規参加・観戦から参加・問題番号変更が可能',()=>{
+  const {act,r,x,y,watch,join}=setup()
+  act('H','newGame',{rules:{limit:1,n:1}})
+  act('A','buzz')
+  assert.equal(act('H','yes').won,true)
+  const results=structuredClone(r.game.results)
+  assert.ok(results.win && results.limit)
+  assert.equal(r.game.byId(x.id).rank,1)
+  assert.ok(r.game.can(y.id))
+  assert.ok(r.game.can(join('D','新人').id))
+  act('W','role',{player:true})
+  assert.ok(r.game.can(watch.id))
+  act('H','setQuestion',{q:15})
+  act('W','buzz')
+  assert.ok(act('H','yes').won)
+  assert.equal(r.game.byId(watch.id).rank,2)
+  assert.equal(r.game.q,16)
+  assert.deepEqual(r.game.results,results)
+})
+test('全員失格後とTime Race時間終了後も入室でき、記録を維持する',()=>{
+  const {a,r,act,x,join}=setup()
+  act('H','newGame',{rules:{m:1}})
+  for(const sid of ['A','B','C']) { act(sid,'buzz');act('H','no') }
+  assert.ok(r.game.players.every(p=>p.out))
+  assert.ok(r.game.can(join('D','後発').id))
+  act('H','newGame',{rules:{r:3,seconds:1}})
+  act('A','buzz');act('H','yes')
+  a.tick(1200)
+  assert.equal(r.game.results.time.rows[0].id,x.id)
+  assert.ok(r.game.can(join('E','後発2').id))
+  act('A','buzz');act('H','yes')
+  assert.equal(r.game.results.time.rows[0].score,1)
+  assert.equal(r.game.byId(x.id).score,2)
+  assert.equal(r.game.deadline,0)
+})
+test('メロンパンは相手を選んだ時点で勝ち抜け。途中参加者同士でも再び勝ち抜ける',()=>{
+  const {act,r,x,y,z,join}=setup()
+  act('H','newGame',{rules:{r:13,n:1,m:2}})
+  const select=(sid,id)=>{
+    act(sid,'buzz')
+    assert.equal(act('H','yes').won,false)
+    return act(sid,'chooseTarget',{id}).won
+  }
+  assert.equal(select('A',y.id),false)
+  assert.equal(r.game.byId(y.id).score,0)
+  assert.equal(select('A',z.id),true)
+  assert.equal(r.game.byId(x.id).rank,1)
+  const late=join('D','途中参加')
+  act('H','skip')
+  assert.ok(r.game.can(late.id))
+  const other=join('E','途中参加2')
+  assert.equal(select('D',other.id),true)
+  assert.equal(r.game.byId(late.id).rank,2)
+  assert.equal(r.game.byId(x.id).rank,1)
 })

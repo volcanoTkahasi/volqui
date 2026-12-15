@@ -42,6 +42,7 @@ export class Game {
     this.phase = 'waiting'
     this.order = []
     this.winners = []
+    this.results = {}
     this.history = []
     this.deadline = 0
     this.left = this.c.seconds * 1000
@@ -76,13 +77,12 @@ export class Game {
   expire(now) {
     if (!this.deadline || now < this.deadline) return false
     this.pause(now)
-    if (this.c.r === 3) this.phase = 'finished'
+    if (this.c.r === 3) this.recordResult('time','時間終了')
     this.log('時間終了')
     return true
   }
   timer(action, now) {
     check(this.c.timerEnabled, 'タイマーはオフです。')
-    check(this.phase !== 'finished', '試合は終了しています。')
     if (action === 'start') {
       if (!this.deadline) this.deadline = now + (this.left || this.c.seconds*1000)
     } else if (action === 'pause') this.pause(now)
@@ -94,11 +94,10 @@ export class Game {
     if (!size) return 'プレイヤーの参加を待ってください。'
     if (r===17 && (size<10 || size%5)) return 'AQLは5人ずつ、2チーム以上必要です。'
     if ([12,13].includes(r) && size<=w) return 'ライフ制は勝ち抜け人数より多い参加者が必要です。'
-    if (r!==3 && w>(r===17 ? size/5 : size)) return '勝ち抜け人数に必要な参加者を待っています。'
     return ''
   }
   setQuestion(q) {
-    const max=this.c.limit || 9999
+    const max=this.results.limit ? 9999 : this.c.limit || 9999
     check(this.phase==='open','受付中に問題番号を変更できます。')
     check(Number.isInteger(q) && q>=1 && q<=max,'問題番号は1～'+max+'の整数です。')
     check(q!==this.q,'現在と異なる問題番号を指定してください。')
@@ -109,7 +108,7 @@ export class Game {
   }
   reset(now,board=false) {
     check(!this.board || this.phase!=='open','ボードの判定を確定してください。')
-    check(this.phase !== 'finished', '新しい試合を開始してください。')
+    check(this.phase !== 'selecting', '相手の選択を待ってください。')
     const {r} = this.c
     if (!this.q) check(!this.startIssue,this.startIssue)
     if (this.phase === 'open') {
@@ -125,14 +124,14 @@ export class Game {
     this.previousOrder=null
     this.version++
     this.board=this.c.r===19 || board ? {locked:false,answers:new Map()} : null
-    if (r === 3 && !this.deadline) this.timer('start',now)
+    if (r === 3 && this.version === 1) this.timer('start',now)
   }
   boardView() {
     if (!this.board) return null
     const {locked,answers}=this.board
     return {locked,rows:Array.from(answers,([id,a])=>a.revealed?{id,text:a.text,mark:a.mark}:{id})}
   }
-  boardAction(d,now) {
+  boardAction(d) {
     check(this.board && this.phase==='open','ボード受付中ではありません。')
     const b=this.board, a=b.answers.get(d.id)
     if (d.type==='reveal') {
@@ -159,14 +158,14 @@ export class Game {
           if (p.x>=this.c.m) p.out=true
         }
       }
-      this.close(now)
+      this.close()
     }
   }
   eligible(p) {
     return !!(alive(p) && !p.lock && !p.bench && p.until < this.q)
   }
   can(id) {
-    return !this.board && this.phase === 'open' && (this.c.r !== 3 || !!this.deadline)
+    return !this.board && this.phase === 'open' && (this.c.r !== 3 || !!this.deadline || !this.left)
       && this.eligible(this.byId(id)) && !this.order.some(x => x.id === id)
   }
   buzz(id, version, now) {
@@ -189,28 +188,37 @@ export class Game {
     this.winners.push(p.id)
     for (const v of this.c.r === 17 ? this.team(p) : [p]) v.rank = this.winners.length
   }
-  finish(now) {
+  recordSurvivors(before) {
+    // 勝ち抜け後に1人だけ入っても、対戦相手が来るまで勝ち抜けにはしない。
+    if (before<=this.c.w) return
+    const remaining=this.players.filter(alive)
+    if (remaining.length<=this.c.w) for (const p of remaining) this.win(p)
+  }
+  recordWins() {
     const {r,w} = this.c
-    const remaining = this.players.filter(alive)
-    if ([12,13].includes(r) && remaining.length <= w) for (const p of remaining) this.win(p)
-    if (this.winners.length >= w || !this.players.some(alive)) {
-      this.phase = 'finished'
-      this.pause(now)
+    if (!this.results.win && this.winners.length >= w) {
+      this.recordResult('win','勝ち抜け '+w+([17,18].includes(r)?'チーム':'人')+'達成')
     }
   }
-  close(now) {
+  close() {
     this.phase = 'closed'
-    this.finish(now)
-    if (this.phase !== 'finished' && this.c.limit && this.q >= this.c.limit) {
-      this.phase = 'finished'
-      this.pause(now)
-      this.limitReached = true
+    this.recordWins()
+    if (!this.results.limit && this.c.limit && this.q >= this.c.limit) {
+      this.recordResult('limit','限定'+this.c.limit+'問')
       this.log('限定問題数に到達')
     }
   }
-  limitRanks() {
+  recordResult(key,title) {
+    // 集計時点の順位と得点を保存し、以降の得点修正や途中参加と切り離す。
+    const ranks = this.ranking()
+    const rows = this.players.map(p=>({
+      id:p.id, rank:p.rank || ranks.get(p.id), out:!!p.out,
+      score:this.c.r===17 ? this.total(p) : p.score, correct:p.correct, wrong:p.wrong
+    })).sort((a,b)=>(a.rank || Infinity)-(b.rank || Infinity))
+    this.results[key]={q:this.q,title,rows}
+  }
+  ranking() {
     const ranks = new Map()
-    if (!this.limitReached) return ranks
     const {r,fewerWrong} = this.c
     const entries = this.players.filter(p=>alive(p) && (r!==17 || this.team(p)[0]===p)).map(p=>{
       const group = r===17 ? this.team(p) : [p]
@@ -226,9 +234,8 @@ export class Game {
     })
     return ranks
   }
-  award(p, other, target) {
+  award(p, other) {
     const {r,n,m,bonus} = this.c
-    if (r === 13) check(alive(target) && target !== p, '攻撃する相手を選んでください。')
     p.correct++
     for (const v of this.players) if (v !== p) v.combo = 0
     p.combo++
@@ -239,11 +246,9 @@ export class Game {
       case 9: p.score = p.correct*(n-p.wrong)+p.offset; break
       case 10: p.score += p.combo; break
       case 12:
-      case 13:
-        for (const v of this.players) {
-          if (alive(v) && v !== p && (r === 12 || target === v)) v.score -= m
-        }
+        for (const v of this.players) if (alive(v) && v !== p) v.score -= m
         break
+      case 13: break // 正解者が相手を選んでからライフを減らす。
       case 14: p.score += p.plus; break
       case 16: p.score += other ? 1 : 2; if (other) other.score++; break
       case 18:
@@ -286,41 +291,66 @@ export class Game {
         break
     }
   }
-  judge(ok, targetId, now) {
+  canTarget(id) {
+    return this.phase==='selecting' && id!==this.chooser && !!alive(this.byId(id))
+  }
+  chooseTarget(id) {
+    check(this.phase==='selecting','選択は終了しました。')
+    if (id!=null) {
+      check(this.canTarget(id),'相手を選び直してください。')
+      const before=this.players.filter(alive).length
+      const target=this.byId(id)
+      target.score=Math.max(0,target.score-this.c.m)
+      if (!target.score) target.out=true
+      this.recordSurvivors(before)
+    }
+    delete this.chooser
+    this.close()
+  }
+  judge(ok) {
     const {r,n,m} = this.c
     const p = this.byId(this.first)
     check(p, '解答者がいません。')
     const other = this.byId(this.queue()[1]?.id)
     const row = this.order.find(v => v.id === p.id)
-    if (ok) { this.award(p,other,this.byId(targetId)); row.correct = true }
-    else { this.penalty(p,other); row.wrong = true }
-    for (const v of this.players.filter(alive)) {
+    if (ok) {
+      this.award(p,other)
+      row.correct = true
+      if (r===13) {
+        this.chooser=p.id
+        this.phase='selecting'
+        return
+      }
+    } else { this.penalty(p,other); row.wrong = true }
+    const contenders=this.players.filter(alive)
+    for (const v of contenders) {
       if (([0,5,7,14,15].includes(r) && v.x >= m) || (r === 6 && v.score <= -m)
           || ([8,12,13].includes(r) && v.score < 1)) v.out = true
       if ([12,13].includes(r)) v.score = Math.max(0,v.score)
       if (r === 17 ? this.total(v) >= n : r === 18 ? v.leg > 10 :
           ![3,11,12,13].includes(r) && v.score >= (r === 9 ? n*n : n)) this.win(v)
     }
+    if (r===12 || r===13) this.recordSurvivors(contenders.length)
     const endSet = r === 11 && (p.score >= n || !this.players.some(v => alive(v) && !v.bench))
     if (endSet) {
       if (p.score >= n && ++p.sets === 3) this.win(p)
       for (const v of this.players) { v.score = v.x = v.combo = 0; v.bench = false }
     }
-    if (ok || this.c.single || endSet) this.close(now)
-    else this.finish(now)
+    if (ok || this.c.single || endSet) this.close()
+    else this.recordWins()
   }
-  adjustWrong(id,delta,now) {
+  adjustWrong(id,delta) {
     const p=this.byId(id)
     check(p && (delta===1 || delta===-1) && p.wrong+delta>=0,'誤答数を変更できません。')
     const {r,m}=this.c
     p.wrong+=delta
     if ([0,5,15,19].includes(r)) p.x=p.wrong
-    if (this.phase==='finished' || p.rank) return
+    if (p.rank) return
     if ([0,5,15,19].includes(r)) p.out=p.x>=m
     if (r===18 && p.leg<=5) p.out=p.wrong>=4
     if (p.out) {
       this.disconnect(id)
-      if (this.q) this.finish(now)
+      if (this.q) this.recordWins()
     }
   }
   adjust(id, delta) {

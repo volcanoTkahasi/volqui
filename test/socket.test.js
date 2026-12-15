@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { io as client } from 'socket.io-client'
 import { createApp } from '../server.js'
+import { soundFiles } from '../public/sounds.js'
 
 test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', {timeout:15000}, async t => {
   const { server, io } = createApp()
@@ -19,12 +20,17 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
     assert.equal(res.status,200,route)
     assert((await res.text()).length>0)
   }
-  for (const name of ['chat','buzz','yes','no','skip','end']) {
-    const res=await fetch(base+'/se/'+name+'.wav')
+  for (const name of Object.values(soundFiles)) {
+    const res=await fetch(base+'/se/'+name)
     assert.equal(res.status,200,name)
-    const wav=Buffer.from(await res.arrayBuffer())
-    assert.equal(wav.toString('ascii',8,12),'WAVE',name)
-    assert(wav.subarray(44).some(byte=>byte!==0),name)
+    const audio=Buffer.from(await res.arrayBuffer())
+    if (name.endsWith('.mp3')) {
+      assert.equal(res.headers.get('content-type'),'audio/mpeg',name)
+      assert(audio.length>0,name)
+    } else {
+      assert.equal(audio.toString('ascii',8,12),'WAVE',name)
+      assert(audio.subarray(44).some(byte=>byte!==0),name)
+    }
   }
   async function open() {
     const s=client(base,{autoConnect:false,forceNew:true,reconnection:false})

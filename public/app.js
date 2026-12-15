@@ -1,4 +1,5 @@
 ﻿import { rules } from './rules.js'
+import { soundFiles } from './sounds.js'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -44,8 +45,7 @@ $('close').onclick = () => $('dialog').close()
 $('dialog').onclose = () => { listening = false; $('content').replaceChildren() }
 
 const clips=new Map()
-const files={yes:'yes.wav',no:'no.wav',buzz:'buzz.wav',answer:'chat.wav',skip:'skip.wav',end:'end.wav'}
-const audioData=new Map(Object.entries(files).map(([key,name])=>[key,
+const audioData=new Map(Object.entries(soundFiles).map(([key,name])=>[key,
   fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
 ]))
 const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',skip:'スルー',end:'時間終了'}
@@ -767,7 +767,7 @@ $('info').onclick=()=>{
   const c=state.rules
   modal('ルールと履歴','<h3>'+rules[c.r][0]+'</h3><p>'+rules[c.r][4]+'</p><p>'+
     ['n','m','l'].filter(k=>c[k]||k==='l'&&c.r===15).map(k=>k.toUpperCase()+' = '+c[k]).join('　')+
-    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><p><small>早押し・誤答の効果音　<a href="https://otologic.jp/" target="_blank" rel="noopener">OtoLogic</a></small></p><h3>履歴</h3>'+
+    '</p><p>'+(c.single?'シングル':'エンドレス')+'　連答 '+['なし','新連答','旧連答'][c.bonus]+'</p><p>タイマー '+(c.timerEnabled?'オン':'オフ')+'　'+(c.limit?'限定'+c.limit+'問 ／ 同点時は'+(c.fewerWrong?'×が少ない方が上':'同順位'):'問題数無制限')+'</p><p><small>早押し・正解・誤答の効果音　<a href="https://otologic.jp/" target="_blank" rel="noopener">OtoLogic</a>　チャット　<a href="https://bigsoundbank.com/" target="_blank" rel="noopener">BigSoundBank</a></small></p><h3>履歴</h3>'+
     state.history.map(h=>'<p>第'+h.q+'問　'+esc(h.text)+'</p>').join(''))
 }
 $('manage').onclick=()=>{

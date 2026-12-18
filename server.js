@@ -15,6 +15,11 @@ export function createApp() {
   const arena = new Arena()
 
   app.get('/health',(_req,res) => res.send('ok'))
+  // 公開中の版だけを確認できるよう、RenderのコミットIDを短縮して表示する。
+  app.get('/version',(_req,res) => {
+    const revision=process.env.RENDER_GIT_COMMIT?.match(/^[a-f0-9]{7,64}$/i)?.[0].slice(0,7) || '開発版'
+    res.set('Cache-Control','no-store').send('<!doctype html><html lang="ja"><meta charset="utf-8"><title>ボルクイのバージョン</title><h1>ボルクイ</h1><p>公開バージョン　'+revision+'</p></html>')
+  })
   app.get('/room',(_req,res) => res.sendFile('index.html',{root:web}))
   app.use(express.static(web,{maxAge:0}))
 
@@ -34,13 +39,13 @@ export function createApp() {
       .filter(v=>v.player && v.sid && v.hidden)
       .map(v=>({id:v.id,hidden:true})))
   }
-  function broadcast(room,sound) {
+  function broadcast(room,sound,winners) {
     if (pending.has(room)) {
       clearImmediate(pending.get(room))
       pending.delete(room)
       if (!sound && room.game.phase==='open' && room.game.order.length) sound='buzz'
     }
-    io.to(channel(room)).emit('state',arena.snapshot(room),sound ?? null)
+    io.to(channel(room)).emit('state',arena.snapshot(room),sound ?? null,winners)
     if (room.reportHost!==room.host || room.reportMatch!==room.match || room.visibilityDirty) {
       room.reportHost=room.host
       room.reportMatch=room.match
@@ -81,9 +86,10 @@ export function createApp() {
           return
         }
         const current = arena.connections.get(socket.id)?.room
-        if (current?.game.expire(now)) broadcast(current,'end')
+        const update=current && arena.updateRoom(current,now)
+        if (update) broadcast(current,update.sound)
         // 押下判定の前に非同期の処理を挟まない。受信順のまま配列に追加する。
-        const {room,sound,kicked,draw,won} = arena.act(socket.id,data,now)
+        const {room,sound,kicked,draw,winners} = arena.act(socket.id,data,now)
         if (kicked) {
           const peer=io.sockets.sockets.get(kicked)
           peer?.leave(channel(room))
@@ -94,8 +100,7 @@ export function createApp() {
         else if (data.type==='chat') io.to(channel(room)).emit('chatLine',room.messages.at(-1))
         else if (['submitBoard','reveal','mark'].includes(data.type)) {
           io.to(channel(room)).emit('boardState',room.game.boardView(),data.type==='mark'?data.mark:null)
-        } else broadcast(room,sound)
-        if (won) io.to(channel(room)).emit('victory',sound==='yes' || sound==='no')
+        } else broadcast(room,sound,winners)
         if (draw) io.to(channel(room)).emit('drawResult',draw)
         ack({ok:true})
       } catch (err) {

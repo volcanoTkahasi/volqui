@@ -20,11 +20,14 @@ function readFlavor(value) {
   if (value == null || (typeof value==='string' && !value.trim())) return ''
   return text(value,60,'フレーバーテキスト')
 }
-function profile(data) {
+function profile(room,data,current) {
   const name = text(data.name,40,'ニックネーム')
   const color = /^#[a-fA-F0-9]{6}$/.test(String(data.color)) ? String(data.color) : '#008673'
   const flavor = readFlavor(data.flavor)
-  return {name,color,flavor,mode:data.mode === 'chat' ? 'chat' : 'voice'}
+  // 表示名の重複を避け、設定には入力したニックネームをそのまま残す。
+  let display=current?.nickname===name ? current.name : name
+  for (let i=2;room.members.some(v=>v!==current && v.name===display);i++) display=name+'（'+i+'）'
+  return {name:display,nickname:name,color,flavor,mode:data.mode === 'chat' ? 'chat' : 'voice'}
 }
 function announce(r,message) {
   r.events.push({id:++r.counter,system:true,time:Date.now(),text:message})
@@ -132,6 +135,34 @@ function drawVoice(r,ids) {
   announce(r,'ルーレット　'+winner.name+'さんが選ばれました')
   return {id:winner.id,name:winner.name}
 }
+function transferHost(r,from,to,now) {
+  const g=r.game
+  check(to?.sid && to!==from && (to.player || to.id===1),'オンラインのプレイヤーか作成者を選んでください。')
+  delete r.handoff
+  switchRole(r,to,false)
+  // 以前の選手記録で枠が満員のときは、元司会を観戦に移す。
+  if (r.members.filter(v=>v.player).length<60 && (g.byId(from.id) || g.players.length<60)) {
+    switchRole(r,from,true)
+  }
+  r.host=to.id
+  openFirstQuestion(r,now)
+  announce(r,from.name+'さんから'+to.name+'さんに司会が交代しました')
+  g.log(to.name+' に司会を交代')
+}
+function settleHandoff(r,now) {
+  const pending=r.handoff
+  if (!pending) return false
+  const from=r.members.find(v=>v.id===pending.host)
+  const to=r.members.find(v=>v.id===pending.id)
+  if (from?.sid && r.host===pending.host && to?.sid && to.player) {
+    if (now<pending.until) return false
+    transferHost(r,from,to,now)
+  } else {
+    delete r.handoff
+    announce(r,'司会の交代申請を取り消しました')
+  }
+  return true
+}
 function elect(r,now) {
   if (r.host != null || now < r.electAt) return false
   const available=r.members.filter(v=>v.sid && v.player)
@@ -174,14 +205,14 @@ export class Arena {
       check(m,'再接続できません。名前とパスワードで再入室してください。')
     } else {
       check(room.password === sign(id,pass),'パスワードが違います。')
-      const info = profile(d)
+      const info = profile(room,d)
       const player = !making && d.role !== 'watch'
-      m = room.members.find(v => v.name === info.name)
-      if (m) {
-        check(!m.sid,'この名前は入室中です。')
-        check(m.id !== 1,'作成者の名前は予約されています。作成時のタブで再接続してください。')
-        check(m.player === player || (room.lastHost===m.id && !m.player && room.host==null),'前回と同じ参加区分を選択してください。別の区分には別名が必要です。')
-        Object.assign(m,info)
+      // 同名の席が複数ある場合は、再接続トークンでのみ元の席へ戻す。
+      const same=room.members.filter(v=>v.nickname===info.nickname)
+      const previous=same.length===1 && same[0]
+      if (previous && !previous.sid && previous.id!==1 && previous.id!==room.lastHost && previous.player===player) {
+        m=previous
+        Object.assign(m,info,{name:m.name})
       } else {
         check(room.members.length < 100,'ルームが満員です。')
         if (player) {
@@ -232,9 +263,18 @@ export class Arena {
       r.electAt = now + (explicit ? 0 : 10000)
     }
     if (!r.members.some(v => v.sid)) r.emptyAt = now
+    settleHandoff(r,now)
     elect(r,now)
     settleSelection(r,now)
     return r
+  }
+  updateRoom(r,now) {
+    const ended=r.game.expire(now)
+    const changed=settleHandoff(r,now) || elect(r,now)
+    if (changed || ended) {
+      settleSelection(r,now)
+      return {room:r,sound:ended?'end':null}
+    }
   }
   tick(now = Date.now()) {
     const changed = []
@@ -243,11 +283,8 @@ export class Arena {
         this.rooms.delete(r.id)
         continue
       }
-      const ended = r.game.expire(now)
-      if (elect(r,now) || ended) {
-        settleSelection(r,now)
-        changed.push({room:r,sound:ended ? 'end' : null})
-      }
+      const update=this.updateRoom(r,now)
+      if (update) changed.push(update)
     }
     return changed
   }
@@ -259,7 +296,28 @@ export class Arena {
     const target = r.members.find(v => v.id === d.id)
     const winnersBefore=g.winners.length
     let sound, kicked, draw, before
-    if (d.type==='role') {
+    if (d.type==='requestHost') {
+      check(m.player && m.id!==r.host,'プレイヤーだけが申請できます。')
+      check(r.host!=null && d.host===r.host && d.match===r.match,'現在の司会を確認してください。')
+      check(!r.handoff,'すでに交代申請があります。')
+      r.handoff={host:r.host,id:m.id,key:ticket(),until:now+30000}
+      announce(r,m.name+'さんが司会交代を申請しました。30秒以内に拒否がなければ交代します')
+    } else if (d.type==='respondHost') {
+      const pending=r.handoff
+      check(pending && pending.key===d.key && now<pending.until,'この交代申請は終了しました。')
+      if (d.action==='cancel') {
+        check(m.id===pending.id,'申請者だけが取り消せます。')
+        delete r.handoff
+        announce(r,m.name+'さんが司会交代の申請を取り消しました')
+      } else {
+        check(m.id===r.host && ['accept','reject'].includes(d.action),'司会者だけが操作できます。')
+        if (d.action==='accept') transferHost(r,m,r.members.find(v=>v.id===pending.id),now)
+        else {
+          delete r.handoff
+          announce(r,'司会が交代申請を拒否しました')
+        }
+      }
+    } else if (d.type==='role') {
       check(m.id!==r.host,'プレイヤーになるには先に司会を交代してください。')
       check(d.match===r.match && typeof d.player==='boolean','参加区分を確認してください。')
       if (m.player!==d.player) {
@@ -268,8 +326,7 @@ export class Arena {
         announce(r,m.name+'さんが'+(m.player?'プレイヤーに移りました':'観戦に移りました'))
       }
     } else if (d.type === 'profile') {
-      const info = profile(d)
-      check(!r.members.some(v => v !== m && v.name === info.name),'その名前はすでに使われています。')
+      const info = profile(r,d,m)
       if (info.name!==m.name) announce(r,m.name+'さんが名前を「'+info.name+'」に変更しました')
       Object.assign(m,info)
     } else if (d.type === 'chat') {
@@ -326,15 +383,7 @@ export class Arena {
         g.setQuestion(d.q)
         announce(r,'問題番号を第'+old+'問から第'+g.q+'問に変更しました')
       } else if (d.type === 'transfer') {
-        check(target?.sid && target !== m && (target.player || target.id === 1),'オンラインのプレイヤーか作成者を選んでください。')
-        if (!target.player) check(r.members.filter(v=>v.player).length<60,'プレイヤーは60人までです。')
-        check(!g.q || g.byId(m.id) || g.players.length<60,'プレイヤーは60人までです。')
-        switchRole(r,target,false)
-        switchRole(r,m,true)
-        r.host = target.id
-        openFirstQuestion(r,now)
-        announce(r,m.name+'さんから'+target.name+'さんに司会が交代しました')
-        g.log(target.name+' に司会を交代')
+        transferHost(r,m,target,now)
       } else if (d.type === 'newGame') {
         const next = new Game(d.rules)
         r.members = r.members.filter(v => v.sid || v.id === 1)
@@ -396,13 +445,15 @@ export class Arena {
         }
       }
     }
+    if (d.type==='role' || d.type==='kick') settleHandoff(r,now)
     settleSelection(r,now)
     if (d.type==='wrong' || d.type==='adjust') announce(r,'【司会】'+m.name+'　'+g.history[0].text)
     if (before) {
       r.undo.push(before)
       if (r.undo.length>20) r.undo.shift()
     }
-    return {room:r,sound,kicked,draw,won:g.winners.length>winnersBefore}
+    const winners=g.winners.slice(winnersBefore)
+    return {room:r,sound,kicked,draw,won:winners.length>0,winners}
   }
   visibility(sid,hidden) {
     const entry=this.connections.get(sid)
@@ -414,12 +465,13 @@ export class Arena {
   }
   snapshot(r, now = Date.now()) {
     const g = r.game
-    const members = r.members.map(({id,name,mode,player,color,flavor,sid}) => {
+    const members = r.members.map(({id,name,nickname,mode,player,color,flavor,sid}) => {
       const p = g.byId(id)
-      return {id,name,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
+      return {id,name,nickname,mode,player,color,flavor,online:!!sid,can:!!sid && player && g.can(id),
         stats:p, total:p && g.c.r === 17 ? g.total(p) : null}
     })
-    return {undoLabel:r.undo.at(-1)?.label,waiting:g.phase==='waiting'?g.startIssue:'',
+    const handoff=r.handoff && {id:r.handoff.id,key:r.handoff.key,left:Math.max(0,r.handoff.until-now)}
+    return {handoff,undoLabel:r.undo.at(-1)?.label,waiting:g.phase==='waiting'?g.startIssue:'',
       previousOrder:g.previousOrder,board:g.boardView(),room:r.id,title:r.name,match:r.match,host:r.host,members,chat:[...r.messages,...r.events].sort((a,b)=>a.id-b.id),
       chooser:g.chooser,targets:g.chooser?targets(r):[],results:g.results,
       roundKey:g.phase==='open' || g.chooser?r.roundKey:null,q:g.q,version:g.version,phase:g.phase,rules:g.c,first:g.first,order:g.order,

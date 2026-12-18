@@ -15,7 +15,7 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const base='http://127.0.0.1:'+server.address().port
-  for(const route of ['/','/room?id=quiz','/socket.io/socket.io.js','/app.js','/style.css','/rules.js','/health']) {
+  for(const route of ['/','/room?id=quiz','/socket.io/socket.io.js','/app.js','/style.css','/rules.js','/health','/version']) {
     const res=await fetch(base+route)
     assert.equal(res.status,200,route)
     assert((await res.text()).length>0)
@@ -108,9 +108,16 @@ test('HTTP と Socket.IO で司会・参加者2人・観戦者を接続する', 
   assert.equal(leaked.length,2) // 新司会が受け取った交代時と復帰時のみ
   assert.equal(rejoined.members.find(v=>v.id===B.me).stats.score,1)
   const active=[a,c,h,watch]
-  const victory=active.map(peer=>once(peer,'victory'))
+  const victory=active.map(peer=>new Promise(resolve=>{
+    function listen(state,sound,winners) {
+      if (!winners?.length) return
+      peer.off('state',listen)
+      resolve([winners,state.members.find(v=>v.id===A.me).stats.rank,sound])
+    }
+    peer.on('state',listen)
+  }))
   assert((await send(c,{type:'win',id:A.me,match:1})).ok)
-  assert.deepEqual(await Promise.all(victory),active.map(()=>[false]))
+  assert.deepEqual(await Promise.all(victory),active.map(()=>[[A.me],1,null]))
   const kicked=once(watch,'kicked')
   assert((await send(c,{type:'kick',id:W.me,match:1})).ok)
   assert.deepEqual(await kicked,['quiz'])

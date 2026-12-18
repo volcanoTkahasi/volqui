@@ -40,15 +40,42 @@ function modal(title,html) {
   $('dialogTitle').textContent = title
   $('dialogError').textContent = ''
   $('content').innerHTML = html
+  $('dialog').prepend($('handoff'))
   $('dialog').showModal()
 }
 $('close').onclick = () => $('dialog').close()
-$('dialog').onclose = () => { listening = false; $('content').replaceChildren() }
+$('dialog').onclose = () => {
+  $('game').prepend($('handoff'))
+  listening = false
+  $('content').replaceChildren()
+}
 
 const clips=new Map()
-const audioData=new Map(Object.entries(soundFiles).map(([key,name])=>[key,
-  fetch('/se/'+name).then(res=>res.ok?res.arrayBuffer():null).catch(()=>null)
-]))
+async function fetchClip(name,retry=false) {
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),6000)
+  try {
+    const res=await fetch('/se/'+name,{signal:controller.signal,cache:retry?'reload':'default'})
+    return res.ok ? await res.arrayBuffer() : null
+  } catch { return null }
+  finally { clearTimeout(timeout) }
+}
+const audioData=new Map(Object.entries(soundFiles).map(([key,name])=>[key,fetchClip(name)]))
+async function decodeClip(ctx,data) {
+  const bytes=await data
+  if (!bytes) return null
+  try { return await ctx.decodeAudioData(bytes.slice(0)) }
+  catch { return null }
+}
+async function loadClip(ctx,key) {
+  let clip=await decodeClip(ctx,audioData.get(key))
+  if (!clip && key==='win') {
+    const retry=fetchClip(soundFiles.win,true)
+    audioData.set(key,retry)
+    clip=await decodeClip(ctx,retry)
+  }
+  return clip
+}
 const effects={buzz:'早押し',yes:'正解',no:'誤答',answer:'チャット',win:'勝ち抜け',end:'時間終了'}
 function showAudioStatus() {
   $('enableSound').hidden=!pref.volume || soundContext?.state==='running'
@@ -63,9 +90,7 @@ function audio() {
     }
     const ctx=soundContext
     ctx.onstatechange=showAudioStatus
-    for (const [key,data] of audioData) {
-      clips.set(key,data.then(bytes=>bytes && ctx.decodeAudioData(bytes.slice(0))).catch(()=>null))
-    }
+    for (const key of audioData.keys()) clips.set(key,loadClip(ctx,key))
   }
   if (soundContext.state!=='running') soundContext.resume().catch(showAudioStatus)
   showAudioStatus()
@@ -77,21 +102,33 @@ for (const event of ['pointerup','keydown','click']) {
 async function tone(type,volume = pref.volume,delay=0) {
   if (!volume || !type) return
   const ctx = soundContext
-  if (!ctx || ctx.state!=='running') {
+  if (!ctx) return showAudioStatus()
+  if (ctx.state!=='running') {
     showAudioStatus()
-    return
+    if (type!=='win') return
+    await Promise.race([ctx.resume().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,500))])
+    if (ctx.state!=='running') return
   }
-  const buffer=await clips.get(type)
+  const due=ctx.currentTime+delay
+  let buffer
+  if (type==='win') {
+    // 回線が遅くても演出中に音を出す。遅れて届いた音源は次回から使う。
+    buffer=await Promise.race([clips.get(type),new Promise(resolve=>setTimeout(resolve,1200))])
+    if (buffer===null) clips.set(type,loadClip(ctx,type))
+  } else buffer=await clips.get(type)
   if (buffer) {
-    const source=ctx.createBufferSource(), gain=ctx.createGain()
-    source.buffer=buffer
-    gain.gain.value=volume/100
-    source.connect(gain).connect(ctx.destination)
-    source.start(ctx.currentTime+delay)
-    return
+    try {
+      const source=ctx.createBufferSource(), gain=ctx.createGain()
+      source.buffer=buffer
+      gain.gain.value=volume/100
+      source.connect(gain).connect(ctx.destination)
+      source.start(Math.max(ctx.currentTime,due))
+      return
+    } catch { /* 再生できない場合は下の合成音を使う */ }
   }
-  let t = ctx.currentTime
-  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], answer:[1047,1568]}
+  let t=Math.max(ctx.currentTime,due)
+  const notes = {buzz:[880,1175], yes:[784,1047,784,1047], no:[175,131], end:[660,523,392], answer:[1047,1568],
+    win:[523,659,784,1047,784,1047,1319,1568]}
   for (const hz of notes[type] || []) {
     const oscillator = ctx.createOscillator(), gain = ctx.createGain()
     oscillator.type = type === 'no' ? 'triangle' : 'sine'
@@ -226,8 +263,40 @@ $('entryForm').onsubmit = e => {
     ()=>{busy=false;$('submit').disabled=false})
 }
 function clearQueued() { inFlight=null; clearTimeout(queued); queued = null }
+let victoryTimer, victoryIds=[]
+function hideVictory() {
+  clearTimeout(victoryTimer)
+  victoryIds=[]
+  $('victory').hidden=true
+  $('victory').querySelector('.ribbons').replaceChildren()
+}
+function showVictory(ids) {
+  hideVictory()
+  const winners=ids.map(person).filter(v=>v?.stats?.rank)
+  if (!winners.length) return
+  victoryIds=ids
+  const ranks=[...new Set(winners.map(v=>v.stats.rank))]
+  $('victoryTitle').textContent=(ranks.length===1?ranks[0]+'位　':'')+'勝ち抜け！'
+  const names=winners.map(v=>state.rules.r===17?'チーム '+(v.stats.team+1):v.name)
+  $('winnerNames').textContent=names.slice(0,4).join('・')+(names.length>4?'　ほか'+(names.length-4)+(state.rules.r===17?'チーム':'人'):'')
+  const banner=$('victory')
+  banner.hidden=false
+  victoryTimer=setTimeout(hideVictory,4300)
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const ribbons=banner.querySelector('.ribbons')
+  for (let i=0;i<38;i++) {
+    const piece=document.createElement('i')
+    piece.style.left=(i+Math.random())/38*100+'%'
+    piece.style.background=['#ffc044','#00bd92','#ff7365','#4487e4'][i%4]
+    piece.style.setProperty('--drift',(Math.random()*100-50)+'px')
+    piece.style.animationDelay=Math.random()*0.65+'s'
+    ribbons.append(piece)
+  }
+}
 function lobby(id) {
   clearQueued()
+  hideVictory()
+  $('handoff').hidden=true
   state = null; me = null; lastChat = ''
   $('game').hidden = true; $('home').hidden = false
   $('dialog').close()
@@ -294,7 +363,6 @@ if (socket) {
     lobby('')
     notify('司会の操作でルームから退出しました。')
   })
-  socket.on('victory',afterJudge=>{if(state) tone('win',pref.volume,afterJudge?0.65:0)})
   socket.on('drawResult',showDraw)
   socket.on('visibilityReport',rows=>{
     if (host()) { visibilityReport=rows; showReport(); renderRoster() }
@@ -324,7 +392,7 @@ if (socket) {
     if (sound) tone(sound)
     drawBoard()
   })
-  socket.on('state',(next,sound)=>{
+  socket.on('state',(next,sound,winners)=>{
     if (!me) return
     const prev=state
     const buzz=next.patch==='buzz'
@@ -340,15 +408,22 @@ if (socket) {
     firstState=false
     if (!self()) return
     if (!prev || prev.version !== state.version || prev.match !== state.match || !self().can) clearQueued()
-    if (!prev || self().flavor!==pref.flavor || self().name!==pref.name || self().color!==pref.color || self().mode!==pref.mode) {
-      Object.assign(pref,{flavor:self().flavor,name:self().name,mode:self().mode,color:self().color})
+    if (!prev || self().flavor!==pref.flavor || self().nickname!==pref.name || self().color!==pref.color || self().mode!==pref.mode) {
+      Object.assign(pref,{flavor:self().flavor,name:self().nickname,mode:self().mode,color:self().color})
       save()
     }
-    if (!buzz) baseTime=performance.now()
+    if (!buzz) {
+      baseTime=performance.now()
+      if (prev?.match!==state.match || victoryIds.some(id=>!person(id)?.stats?.rank)) hideVictory()
+    }
     timerActive=state.running
     $('home').hidden = true; $('game').hidden = false
     render()
     tone(sound)
+    if (winners?.length) {
+      tone('win',pref.volume,sound==='yes' || sound==='no' ? 1 : 0)
+      showVictory(winners)
+    }
     if (next.chooser===me && prev?.chooser!==me && !$('dialog').open) {
       $('targetWrap').focus({preventScroll:true})
       $('targetWrap').scrollIntoView({block:'nearest'})
@@ -365,6 +440,34 @@ $('leave').onclick = () => {
   if (!state || !confirm('ルームから退出しますか？')) return
   const id=state.room
   command('leave',{},()=>{if(me!==1) store('sessionStorage',storageKey(id),null);lobby('')})
+}
+$('requestHost').onclick=()=>{
+  if (confirm('司会の交代を申請しますか？ 現在の司会が承認するか、30秒間拒否しなければ、あなたが司会になります。')) {
+    command('requestHost',{host:state.host})
+  }
+}
+function respondHost(action) {
+  if (state?.handoff) command('respondHost',{action,key:state.handoff.key})
+}
+$('acceptHost').onclick=()=>respondHost('accept')
+$('rejectHost').onclick=()=>respondHost('reject')
+$('cancelHost').onclick=()=>respondHost('cancel')
+function updateHandoffTime() {
+  if (!state?.handoff) return
+  const seconds=Math.ceil(Math.max(0,state.handoff.left-performance.now()+baseTime)/1000)
+  const label='残り'+seconds+'秒'
+  if ($('handoffTime').textContent!==label) $('handoffTime').textContent=label
+}
+setInterval(updateHandoffTime,250)
+function renderHandoff() {
+  const h=state.handoff
+  $('requestHost').hidden=!!h || host() || !self().player || !state.host
+  $('handoff').hidden=!h
+  if (!h) return
+  $('handoffText').textContent=person(h.id).name+'さんが司会を申請中です。拒否がなければ自動で交代します。'
+  $('acceptHost').hidden=$('rejectHost').hidden=!host()
+  $('cancelHost').hidden=h.id!==me
+  updateHandoffTime()
 }
 $('switchRole').onclick=()=>command('role',{player:!self().player})
 $('invite').onclick = async () => {
@@ -412,7 +515,7 @@ $('personal').onclick = () => {
   draftKeys=savedKeys()
   listening=false
   modal('個人設定',`<form id="prefs">
-    <label>ニックネーム（40文字以内）<input id="pname" value="${esc(self()?.name ?? ($('nickname').value || pref.name))}" ${state?'required':''}></label>
+    <label>ニックネーム（40文字以内）<input id="pname" value="${esc(self()?.nickname ?? ($('nickname').value || pref.name))}" ${state?'required':''}></label>
     <label>フレーバーテキスト（任意・60文字以内）<input id="flavor" placeholder="例　地理ならおまかせ！" value="${esc(self()?.flavor ?? pref.flavor)}"></label>
     <small>参加者一覧の名前の下に全員に向けて表示されます。</small>
     <label>プレイヤーカラー<input id="color" type="color" value="${esc(pref.color)}"></label>
@@ -546,7 +649,7 @@ function playerDetail(p) {
     case 15: return '解答権 '+p.odds+'%'
     case 17: return 'ロック判定 '+p.x+'×'
     case 18: return p.leg>10?'ゴール':p.leg+'区 '+p.part+'/'+(p.leg<=3?1:2)
-    default: return state.rules.bonus && p.combo?'連答権':''
+    default: return ''
   }
 }
 let boardStamp=''
@@ -619,11 +722,17 @@ function renderRoster() {
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
       '<div class="team">チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
     const status=state.first===v.id?'current':pressed.has(v.id)?'pressed':''
-    return team+`<div class="person ${status}" style="--pc:${v.color}">
+    const resting=p.lock || (p.until && p.until>=state.q)
+    const dim=p.out || p.bench?'eliminated':resting?'resting':''
+    const combo=v.player && !p.rank && !dim && p.combo>0 && (state.rules.bonus>0 || r===10)
+    const streak=combo?'<span class="streak">連答権　次 ＋'+(r===10?p.combo+1:2)+'</span>':''
+    const flags=[status,dim,combo?'hasStreak':'',p.rank?'qualified':''].filter(Boolean).join(' ')
+    return team+`<div class="person ${flags}" data-member="${v.id}" style="--pc:${v.color}">
       <div class="name">${cardStatus(v)}<b>${esc(v.name)}${v.id===me?'（自分）':''}</b>${badge(v.mode)}
-        ${times.get(v.id)||''}
+        ${streak}
+        <div class="pressLine">${times.get(v.id)||''}</div>
         ${v.flavor?'<small class="flavor">'+esc(v.flavor)+'</small>':''}
-        <small>${v.id===state.host?'司会 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
+        <small class="playerState">${v.id===state.host?'司会 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
       </div>
       <small><span class="wrongEdit">
         ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
@@ -662,11 +771,12 @@ function render() {
   const own=self()
   const role=own.player?'プレイヤー':'観戦'
   $('roomCode').textContent='ルームID　'+s.room+'　／　'+(host()?'司会':role)
+  renderHandoff()
   $('switchRole').hidden=host()
   $('switchRole').textContent=own.player?'観戦に移る':'プレイヤーになる'
   showReport()
   if ($('drawList')) refreshDrawList()
-  if (!host() && $('management')) $('dialog').close()
+  if (!host() && ($('management') || $('again') || $('changeNumber') || $('drawList'))) $('dialog').close()
   $('results').hidden=!Object.keys(s.results).length
   const counting=c.limit && !s.results.limit
   $('question').textContent=s.q?'第 '+s.q+' 問'+(counting?' / '+c.limit:''):'待機室'
@@ -675,13 +785,15 @@ function render() {
   $('progress').hidden=!counting
   if (counting) { $('progress').max=c.limit; $('progress').value=s.q }
   $('info').textContent=([c.n+'○'+c.m+'×',c.n+'○'+c.m+'休'][c.r] || rules[c.r][0])+' ⓘ'
+  $('clock').classList.toggle('paused',!s.running && !!s.q)
   drawClock()
   const waitingForPlayers=s.phase==='waiting'
   $('status').textContent=waitingForPlayers?'待機中':first?'解答権　／　'+(first.mode==='chat'?'チャット':'発声'):
     s.chooser?'○ 正解':open?'早押し':'司会の操作待ち'
   $('answer').parentElement.classList.toggle('hot',!!first || !!s.chooser)
+  $('answer').parentElement.classList.toggle('buzzing',open)
   $('answer').textContent=waitingForPlayers?s.waiting:s.chooser?person(s.chooser).name+'さんが相手を選択中':first?.name || (open?
-    (c.r===3 && !s.running && s.left?'タイマー停止中':s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'開始待ち')
+    (s.members.some(v=>v.can)?'早押し受付中':'解答可能な人がいません'):'開始待ち')
   renderTargets(s)
   renderResponse(s)
   $('queue').innerHTML=s.order.map((o,i)=>{
@@ -705,7 +817,8 @@ function render() {
       button.disabled=skip && !open
       button.title=skip || first?'':'解答者がいないので効果音だけが鳴ります'
     }
-    $('startBoard').hidden=c.r!==0 || waitingForPlayers || (open && (!!s.board || !!s.order.length))
+    $('startBoard').hidden=c.r!==0 || waitingForPlayers || (open && !!s.board)
+    $('startBoard').disabled=open && !!s.order.length
     $('startBoard').textContent=open?'この問題をボードにする':'ボードで第'+(s.q+1)+'問を開始'
     $('toggleTime').textContent=s.running?'一時停止':'タイマー開始'
     $('toggleTime').disabled=$('rewind').disabled=waitingForPlayers || !!s.chooser

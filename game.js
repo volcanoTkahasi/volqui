@@ -165,7 +165,7 @@ export class Game {
     return !!(alive(p) && !p.lock && !p.bench && p.until < this.q)
   }
   can(id) {
-    return !this.board && this.phase === 'open' && (this.c.r !== 3 || !!this.deadline || !this.left)
+    return !this.board && this.phase === 'open'
       && this.eligible(this.byId(id)) && !this.order.some(x => x.id === id)
   }
   buzz(id, version, now) {

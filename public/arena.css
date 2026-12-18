@@ -151,3 +151,63 @@ body:has(#game:not([hidden])) #notice {position:fixed;top:58px;left:50%;transfor
 .controls:has([data-cmd="skip"][hidden]) {grid-template-columns:1fr 1fr}
 .resultRow {display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .resultRow span {font-variant-numeric:tabular-nums}
+
+/* 順位とタイムの行を常に確保し、押下でカードを移動させない。 */
+#roster .pressLine {height:26px;display:flex;align-items:center;margin:4px 0;min-width:0}
+#roster .buzzTime {margin:0;display:block;white-space:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px 5px;max-width:100%}
+#roster .playerState {white-space:nowrap;overflow-x:auto;scrollbar-width:none;line-height:20px}
+#roster .person .name {min-width:0}
+#roster .person.resting {background:#425264;border-color:#324052}
+#roster .person.eliminated {background:#282e37;border-color:#1d2229}
+#roster .person:is(.resting,.eliminated) .name {color:#f2f4fa;border-color:#93a2b3}
+#roster .person:is(.resting,.eliminated) .name small {color:#dfe5ed}
+#roster .person:is(.resting,.eliminated) .points {color:#a5ebc1}
+#roster .person:is(.resting,.eliminated) .wrongEdit b {color:#ffb3bd}
+#roster .person:is(.resting,.eliminated) .playerState {font-weight:700;color:white}
+#roster .person.hasStreak {border-color:#db9311;box-shadow:inset 0 0 0 1px #edae32}
+#roster .person.hasStreak.current {border-color:#11945b;box-shadow:inset 0 0 0 2px #139454}
+#roster .streak {display:table;margin-top:5px;padding:2px 7px;color:#563100;background:#ffda67;border:1px solid #f2b12d;font-weight:800;font-size:13px;border-radius:5px}
+#roster .person.qualified {border-color:#d3ad54;background:#fff9e5}
+#roster .qualified .playerState {font-weight:700;color:#825613}
+#clock.paused:before {content:"Ⅱ ";font-size:13px;color:#6b7381}
+#queue {flex-wrap:nowrap;overflow-x:auto;height:39px;align-items:center;justify-content:safe center;scrollbar-width:thin}
+#queue>* {flex:none;white-space:nowrap}
+#queue span {max-width:none;padding:4px 9px}
+.stage .answer.buzzing {display:flex;align-items:center;justify-content:center;flex-wrap:wrap}
+.answer.buzzing #status {flex:none}
+.answer.buzzing #answer {min-width:0;flex:0 1 auto;white-space:nowrap;overflow-x:auto;max-width:calc(100% - 136px);scrollbar-width:none}
+.answer.buzzing #response:not(:empty) {flex-basis:100%}
+#handoff {position:sticky;top:0;z-index:8;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:10px 14px;background:#fff4d3;color:#633d08;border-bottom:1px solid #eec057}
+#handoffText {overflow-wrap:anywhere}
+#handoff button {padding:5px 14px}
+#handoffTime {font-variant-numeric:tabular-nums}
+dialog #handoff {margin-bottom:12px;border-radius:8px}
+.roomTitle>.row {flex-wrap:wrap}
+@media(max-width:960px) {
+ body:has(#game:not([hidden])) nav .roomTitle {flex-wrap:wrap}
+ .roomTitle>.row {gap:5px}
+ .answer.buzzing #status {font-size:12px}
+ .answer.buzzing #answer {font-size:17px;max-width:calc(100% - 117px)}
+}
+
+/* 早押しと司会操作を遮らない勝ち抜け演出 */
+#victory {position:fixed;inset:0;z-index:20;pointer-events:none;overflow:hidden;display:flex;align-items:flex-start;justify-content:center;padding:clamp(60px,12vh,120px) 14px 0}
+.winnerPanel {position:relative;display:flex;align-items:center;gap:16px;max-width:min(570px,100%);padding:16px 30px;border-radius:17px;background:linear-gradient(110deg,#112f39,#095b50);color:#fff;border:2px solid #ffd064;box-shadow:0 10px 36px #07291e47,inset 0 0 0 4px #153736;line-height:1.3}
+.winnerPanel svg {width:clamp(44px,10vw,66px);flex:none}
+.winnerPanel b {color:#ffda78;letter-spacing:.12em;font-size:16px}
+#winnerNames {display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;font-size:clamp(21px,4vw,32px);overflow-wrap:anywhere;margin-top:3px}
+.ribbons {position:absolute;inset:0}
+.ribbons i {position:absolute;top:-20px;width:8px;height:15px;border-radius:2px}
+@media(prefers-reduced-motion:no-preference) {
+ .winnerPanel {animation:winEnter .45s cubic-bezier(.17,.8,.25,1.3) both,winExit .34s 3.92s ease-in forwards}
+ .ribbons i {animation:confettiFall 3s ease-in both}
+ .ribbons i:nth-child(3n) {animation-duration:3.45s}
+ .ribbons i:nth-child(even) {animation-duration:2.6s}
+}
+@keyframes winEnter {from {opacity:0;transform:translateY(-35px) scale(.85)} to {opacity:1;transform:translateY(0) scale(1)}}
+@keyframes winExit {to {opacity:0;transform:translateY(-20px)}}
+@keyframes confettiFall {
+ 0% {transform:translate(0,0) rotate(0)}
+ 50% {transform:translate(var(--drift),42vh) rotate(340deg) rotateY(510deg)}
+ 100% {transform:translate(0,106vh) rotate(690deg) rotateY(960deg)}
+}

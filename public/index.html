@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#087763">
   <title>ボルクイ ｜ オンライン早押しクイズ</title>
-  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css?v=melon1">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/arena.css?v=win1">
   <script defer src="/socket.io/socket.io.js"></script>
-  <script type="module" src="/app.js?v=melon1"></script>
+  <script type="module" src="/app.js?v=win1"></script>
 </head>
 <body>
 <header><nav>
@@ -56,7 +56,24 @@
   <section id="game" hidden>
     <div class="bar roomTitle">
       <div><h1 id="roomName"></h1><small id="roomCode"></small></div>
-      <div class="row"><button id="switchRole"></button><button id="invite">招待URLをコピー</button><button id="leave">退出</button></div>
+      <div class="row"><button id="switchRole"></button><button id="requestHost" hidden>司会を申請</button><button id="invite">招待URLをコピー</button><button id="leave">退出</button></div>
+    </div>
+    <div id="handoff" hidden>
+      <span role="status" id="handoffText"></span><strong id="handoffTime"></strong>
+      <button id="acceptHost" class="green">今すぐ交代</button>
+      <button id="rejectHost" class="red">拒否</button>
+      <button id="cancelHost">申請を取り消す</button>
+    </div>
+    <div id="victory" hidden role="status" aria-live="polite">
+      <div class="ribbons" aria-hidden="true"></div>
+      <div class="winnerPanel">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path d="M18 12H5q0 20 18 20m23-20h13q0 20-18 20M32 38v13m-9 0h18" stroke="#ffc94e" stroke-width="5" stroke-linecap="round"/>
+          <path fill="#ffe095" d="M15 6h34q0 34-17 34T15 6M17 54h30v5H17z"/>
+          <path fill="#b26907" d="m32 11 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/>
+        </svg>
+        <div><b id="victoryTitle"></b><strong id="winnerNames"></strong></div>
+      </div>
     </div>
     <p class="sub" id="visibilityNote">選手の画面が非表示になると司会に通知されます。移動先は取得しません。</p>
     <p id="awayReport" role="status" hidden></p>

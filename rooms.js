@@ -402,7 +402,7 @@ export class Arena {
         g.timer(d.action,now)
       } else if (d.type==='wrong') {
         g.adjustWrong(d.id,d.delta)
-        g.log(target.name+' の誤答数を手動変更 '+(d.delta>0?'+1':'−1'))
+        g.log(target.name+(g.c.r===7?' の累計×を手動変更 ':' の誤答数を手動変更 ')+(d.delta>0?'+1':'−1'))
       } else if (d.type === 'adjust') {
         g.adjust(d.id,d.delta)
         g.log(target.name+' の得点を手動変更 '+(d.delta > 0 ? '+1' : '−1'))

@@ -121,8 +121,20 @@ dialog::backdrop { background:#0d272c80 }
   .person { grid-template-columns:1fr auto }
   .person .name { grid-row:span 2 }
 }
-#previewSounds { flex-wrap:wrap; gap:5px }
-#previewSounds button { padding:7px 10px; font-size:13px }
+#soundSettings { min-width:0; margin:16px 0; padding:12px; border:1px solid #c8dfdb; border-radius:12px }
+#soundSettings legend { font-weight:bold; padding:0 6px }
+#soundSettings label { margin:0; font-size:14px }
+#soundSettings input[type=range] { margin:0; padding:0; height:34px; accent-color:var(--green) }
+#soundSettings output { font-size:13px; font-variant-numeric:tabular-nums; color:#146456 }
+#previewSounds { margin-top:10px }
+.soundRow { display:grid; grid-template-columns:4.2em minmax(0,1fr) 3em auto; gap:7px; align-items:center; padding:5px 0; border-top:1px solid #edf1f1 }
+.soundRow output { text-align:right }
+#previewSounds button { padding:5px 9px; font-size:13px; color:#146456; background:#eff8f5 }
+@media(max-width:380px) {
+  .soundRow { grid-template-columns:4.2em 1fr auto; gap:2px 8px }
+  .soundRow input[type=range] { grid-area:2/1/3/3 }
+  .soundRow button { grid-area:1/3/3/4 }
+}
 .name .flavor { color:#376764; font-weight:normal; line-height:1.5 }
 .roomTitle .row { flex-wrap:wrap }
 #visibilityNote { font-size:12px; margin:0 0 10px }

@@ -6,3 +6,12 @@ export const soundFiles = {
   win: '3R-21.mp3',
   end: 'end.wav'
 }
+
+export function effectLevel(type,settings) {
+  const value=settings.levels?.[type]
+  return Number.isFinite(value) ? Math.min(100,Math.max(0,value)) : type==='win' ? 65 : 100
+}
+
+export function playbackVolume(type,settings) {
+  return settings.volume*effectLevel(type,settings)/100
+}

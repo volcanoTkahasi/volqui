@@ -213,7 +213,7 @@ export class Game {
     const ranks = this.ranking()
     const rows = this.players.map(p=>({
       id:p.id, rank:p.rank || ranks.get(p.id), out:!!p.out,
-      score:this.c.r===17 ? this.total(p) : p.score, correct:p.correct, wrong:p.wrong
+      score:this.c.r===17 ? this.total(p) : p.score, correct:p.correct, wrong:p.wrong, x:p.x
     })).sort((a,b)=>(a.rank || Infinity)-(b.rank || Infinity))
     this.results[key]={q:this.q,title,rows}
   }
@@ -341,12 +341,14 @@ export class Game {
   }
   adjustWrong(id,delta) {
     const p=this.byId(id)
-    check(p && (delta===1 || delta===-1) && p.wrong+delta>=0,'誤答数を変更できません。')
     const {r,m}=this.c
-    p.wrong+=delta
+    // Swedishの誤答欄は累計×を1ずつ修正する。実際の誤答回数は維持する。
+    const field=r===7?'x':'wrong'
+    check(p && (delta===1 || delta===-1) && p[field]+delta>=0,'誤答数を変更できません。')
+    p[field]+=delta
     if ([0,5,15,19].includes(r)) p.x=p.wrong
     if (p.rank) return
-    if ([0,5,15,19].includes(r)) p.out=p.x>=m
+    if ([0,5,7,15,19].includes(r)) p.out=p.x>=m
     if (r===18 && p.leg<=5) p.out=p.wrong>=4
     if (p.out) {
       this.disconnect(id)

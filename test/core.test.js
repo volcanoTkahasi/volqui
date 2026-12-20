@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Arena, EMPTY_MS } from '../rooms.js'
 import { Game } from '../game.js'
 import { rules } from '../public/rules.js'
+import { playbackVolume, soundFiles } from '../public/sounds.js'
 
 function setup() {
   const a=new Arena()
@@ -837,4 +838,36 @@ test('Time Raceは一時停止・時間を戻す操作の後も押せて、判�
   act('H','no',{},1000)
   assert.equal(r.game.left,30000)
   assert.equal(r.game.deadline,0)
+})
+
+test('Swedishは累計×と誤答回数を別に保存し、手動訂正とUndoで失格を再判定する',()=>{
+  const {act,r,x}=setup()
+  act('H','newGame',{rules:{r:7,n:2,m:6,limit:2,table:[3,5]}})
+  act('A','buzz');act('H','yes')
+  act('A','buzz');act('H','no')
+  const row=r.game.results.limit.rows.find(v=>v.id===x.id)
+  assert.equal(row.x,5)
+  assert.equal(row.wrong,1)
+  const edit=delta=>act('H','wrong',{id:x.id,delta})
+  edit(1)
+  assert.equal(r.game.byId(x.id).x,6)
+  assert.equal(r.game.byId(x.id).out,true)
+  edit(-1)
+  assert.ok(r.game.can(x.id))
+  act('H','undo')
+  assert.equal(r.game.byId(x.id).out,true)
+  for(let i=0;i<6;i++) edit(-1)
+  assert.throws(()=>edit(-1))
+  assert.equal(r.game.byId(x.id).x,0)
+  assert.equal(r.game.byId(x.id).wrong,1)
+  assert.equal(r.game.results.limit.rows.find(v=>v.id===x.id).x,5)
+})
+test('既存の全体音量を維持して勝ち抜けだけ下げ、全6音を個別に変更・消音できる',()=>{
+  for (const key of Object.keys(soundFiles)) {
+    assert.equal(playbackVolume(key,{volume:70}),key==='win'?45.5:70)
+    assert.equal(playbackVolume(key,{volume:80,levels:{[key]:25}}),20)
+    assert.equal(playbackVolume(key,{volume:70,levels:{[key]:0}}),0)
+    assert.equal(playbackVolume(key,{volume:0,levels:{[key]:100}}),0)
+  }
+  assert.equal(playbackVolume('buzz',{volume:70,levels:{win:0}}),70)
 })

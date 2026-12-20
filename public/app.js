@@ -1,5 +1,5 @@
 ﻿import { rules } from './rules.js?v=melon1'
-import { soundFiles } from './sounds.js?v=host1'
+import { soundFiles, effectLevel, playbackVolume } from './sounds.js?v=levels1'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -99,8 +99,10 @@ function audio() {
 for (const event of ['pointerup','keydown','click']) {
   document.addEventListener(event,audio,true)
 }
-async function tone(type,volume = pref.volume,delay=0) {
-  if (!volume || !type) return
+async function tone(type,{settings=pref,delay=0}={}) {
+  if (!type) return
+  const volume=playbackVolume(type,settings)
+  if (!volume) return
   const ctx = soundContext
   if (!ctx) return showAudioStatus()
   if (ctx.state!=='running') {
@@ -421,7 +423,7 @@ if (socket) {
     render()
     tone(sound)
     if (winners?.length) {
-      tone('win',pref.volume,sound==='yes' || sound==='no' ? 1 : 0)
+      tone('win',{delay:sound==='yes' || sound==='no' ? 1 : 0})
       showVictory(winners)
     }
     if (next.chooser===me && prev?.chooser!==me && !$('dialog').open) {
@@ -526,9 +528,18 @@ $('personal').onclick = () => {
       <div id="keyRows"></div><p id="keyError" class="red" role="alert"></p>
       <button type="button" id="defaultKeys">キーを初期設定に戻す</button>
     </fieldset>
-    <label>効果音　<output id="volumeLabel">${pref.volume}%</output>
-      <input type="range" id="volume" min="0" max="100" value="${pref.volume}"></label>
-    <div class="row" id="previewSounds">${Object.entries(effects).map(([k,label])=>'<button type="button" data-se="'+k+'">'+label+'</button>').join('')}</div>
+    <fieldset id="soundSettings"><legend>効果音</legend>
+      <label for="volume">全体の音量　<output id="volumeLabel" for="volume">${pref.volume}%</output></label>
+      <input type="range" id="volume" min="0" max="100" value="${pref.volume}">
+      <small>全体の音量を基準に、音ごとの大きさを調整できます。0%で消音します。</small>
+      <div id="previewSounds">${Object.entries(effects).map(([key,label])=>{
+        const level=effectLevel(key,pref)
+        return '<div class="soundRow"><label for="level-'+key+'">'+label+'</label>'+
+          '<input type="range" min="0" max="100" id="level-'+key+'" value="'+level+'">'+
+          '<output for="level-'+key+'">'+level+'%</output>'+
+          '<button type="button" data-se="'+key+'" aria-label="'+label+'を試聴">試聴</button></div>'
+      }).join('')}</div>
+    </fieldset>
     ${number('delay','Delay（送信を遅らせる時間・ミリ秒）',pref.delay,0,10000)}
     <small>1000ミリ秒で1秒。0で即時送信します。</small>
     <button class="full green">保存</button></form>`)
@@ -548,9 +559,18 @@ $('personal').onclick = () => {
   $('defaultKeys').onclick=()=>{
     draftKeys={...defaultKeys}; listening=false; refreshKeys(); notify('')
   }
-  $('previewSounds').onclick=e=>{ if(e.target.dataset.se) tone(e.target.dataset.se,+$('volume').value) }
-  $('volume').oninput = () => { $('volumeLabel').textContent=$('volume').value+'%' }
-  $('volume').onchange = () => tone('buzz',Number($('volume').value))
+  const soundSettings=()=>({
+    volume:$('volume').valueAsNumber,
+    levels:Object.fromEntries(Object.keys(effects).map(key=>[key,$('level-'+key).valueAsNumber]))
+  })
+  $('soundSettings').oninput=e=>{
+    if (e.target.type==='range') $('soundSettings').querySelector('output[for="'+e.target.id+'"]').value=e.target.value+'%'
+  }
+  $('previewSounds').onclick=e=>{
+    const type=e.target.dataset.se
+    if (type) tone(type,{settings:soundSettings()})
+  }
+  $('volume').onchange=()=>tone('buzz',{settings:soundSettings()})
   $('prefs').onsubmit = e => {
     e.preventDefault()
     const data = {flavor:$('flavor').value.trim(),name:$('pname').value.trim(),color:$('color').value,mode:$('mode').value==='1'?'chat':'voice'}
@@ -558,7 +578,7 @@ $('personal').onclick = () => {
     if ([...data.name].length>40) return notify('名前は40文字以内にしてください。')
     if (listening) return notify('キーを押すか、Escで変更を中止してください。')
     const {buzz='',...shortcuts}=draftKeys
-    const local = {key:buzz,shortcuts,volume:+$('volume').value,delay:+$('delay').value}
+    const local = {key:buzz,shortcuts,...soundSettings(),delay:+$('delay').value}
     function apply() {
       Object.assign(pref,data,local); save()
       showAudioStatus()
@@ -641,7 +661,8 @@ function playerStatus(v) {
 }
 function playerDetail(p) {
   switch (state.rules.r) {
-    case 7: case 14: return '累計 '+p.x+'×'+(state.rules.r===14?'　今回 ＋'+p.plus+' / ×'+p.minus:'')
+    case 7: return '誤答 '+p.wrong+'回'
+    case 14: return '累計 '+p.x+'×　今回 ＋'+p.plus+' / ×'+p.minus
     case 9: return p.correct+' × '+(state.rules.n-p.wrong)
     case 10: return p.combo+'連答'
     case 11: return p.sets+'セット ／ セット内 '+p.x+'×'
@@ -703,6 +724,9 @@ $('cards').onclick=e=>{
   else command('mark',{id,mark:button.getAttribute('aria-pressed')==='true'?null:button.dataset.mark})
 }
 $('commit').onclick=()=>command('commit')
+function displayedWrong(p) {
+  return state.rules.r===7 ? p.x : p.wrong
+}
 function renderRoster() {
   const all=state.members,players=all.filter(v=>v.stats && v.id!==state.host),r=state.rules.r
   if (r===17) players.sort((a,b)=>a.stats.team-b.stats.team)
@@ -718,7 +742,8 @@ function renderRoster() {
     return [row.id,'<span class="buzzTime'+(previous?' previous':'')+'">'+label+'</span>']
   }))
   const cards=players.map(v=>{
-    const p=v.stats
+    const p=v.stats, wrong=displayedWrong(p)
+    const wrongLabel=r===7?'累計×を1':'誤答を1回'
     const team=r===17 && players.find(x=>x.stats.team===p.team)===v?
       '<div class="team">チーム '+(p.team+1)+'　'+v.total+' pt</div>':''
     const status=state.first===v.id?'current':pressed.has(v.id)?'pressed':''
@@ -735,9 +760,9 @@ function renderRoster() {
         <small class="playerState">${v.id===state.host?'司会 ／ ':''}${v.online?playerStatus(v):'オフライン'}　○ ${p.correct}　${playerDetail(p)}</small>
       </div>
       <small><span class="wrongEdit">
-        ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="誤答を1回減らす" '+(!p.wrong?'disabled':'')+'>−</button>':''}
-        <b class="blue"><span class="cross">× </span>${p.wrong}</b>
-        ${editable?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="誤答を1回増やす">＋</button>':''}
+        ${editable?'<button data-wrong data-delta="-1" data-id="'+v.id+'" aria-label="'+wrongLabel+'減らす" '+(!wrong?'disabled':'')+'>−</button>':''}
+        <b class="blue"><span class="cross">× </span>${wrong}</b>
+        ${editable?'<button data-wrong data-delta="1" data-id="'+v.id+'" aria-label="'+wrongLabel+'増やす">＋</button>':''}
       </span></small>
       <div class="row">${editable?'<button data-delta="-1" data-id="'+v.id+'" aria-label="1点引く">−</button>':''}
         <span class="points">${p.score}</span>
@@ -916,7 +941,7 @@ $('results').onclick=()=>{
       const name=person(row.id)?.name
       if (!name) return ''
       return '<div class="resultRow"><strong>'+(row.out?'失格':row.rank+'位')+'　'+esc(name)+'</strong>'+
-        '<span>'+row.score+'点　○ '+row.correct+'　× '+row.wrong+'</span></div>'
+        '<span>'+row.score+'点　○ '+row.correct+'　× '+displayedWrong(row)+'</span></div>'
     }).join('')).join(''))
 }
 $('info').onclick=()=>{
